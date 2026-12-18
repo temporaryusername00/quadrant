@@ -1,0 +1,768 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace MultiRobloxGrid
+{
+    internal class MainForm : BaseForm
+    {
+        List<Account> accounts;
+        readonly Settings settings;
+        readonly GridHost grid = new GridHost();
+        readonly AccountList list = new AccountList();
+        readonly TextField gameBox = new TextField("Game link or place ID");
+        readonly TextField serverBox = new TextField("Server ID (optional)");
+        readonly FlatButton launchBtn = new FlatButton("Launch", ButtonKind.Primary) { Glyph = Ui.GPlay };
+        readonly FlatButton layoutBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GGrid };
+        readonly FlatButton settingsBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GSettings };
+        readonly Label countLabel = new Label();
+        Panel railFoot;
+        readonly Panel statusBar = new Panel();
+        readonly ToolTip tips = new ToolTip();
+        string statusText = "";
+        bool statusError;
+
+        // launch queue (one client at a time so each new window maps to the right account)
+        readonly Queue<Tile> queue = new Queue<Tile>();
+        readonly object qLock = new object();
+        readonly AutoResetEvent qSignal = new AutoResetEvent(false);
+        readonly CancellationTokenSource cts = new CancellationTokenSource();
+
+        const int HK_GRID = 100, HK_NEXT = 101, HK_PREV = 102, HK_TILE = 110;
+
+        static readonly string[] Layouts = { "Auto", "1 x 1", "2 x 1", "2 x 2", "3 x 2", "3 x 3", "4 x 3", "4 x 4" };
+        static readonly int[] Delays = { 0, 3, 5, 10, 20 };
+
+        public MainForm()
+        {
+            accounts = AccountStore.LoadAccounts();
+            settings = AccountStore.LoadSettings();
+
+            Text = "Orbit";
+            StartPosition = FormStartPosition.CenterScreen;
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            Size = new Size(Math.Min(Ui.S(1440), wa.Width - 40), Math.Min(Ui.S(880), wa.Height - 40));
+            MinimumSize = new Size(Ui.S(960), Ui.S(600));
+            RestorePlacement();
+            KeyPreview = true;
+            Icon = Ui.AppIcon();
+
+            grid.Dock = DockStyle.Fill;
+            grid.LayoutMode = Layouts.Contains(settings.Layout) ? settings.Layout : "Auto";
+            grid.Embedded = settings.Embedded;
+            grid.TileMenuRequested += ShowTileMenu;
+            grid.RetryRequested += t => Enqueue(t);
+            grid.TilesChanged += delegate { list.Invalidate(); };
+
+            var main = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg };
+            main.Controls.Add(grid);
+            main.Controls.Add(BuildStatusBar());
+            main.Controls.Add(BuildTopBar());
+
+            Controls.Add(main);
+            Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Ui.Line });
+            Controls.Add(BuildRail());
+
+            new Thread(WorkerLoop) { IsBackground = true, Name = "launcher" }.Start();
+
+            Move += delegate { grid.Sync(); };
+            ResizeEnd += delegate { grid.Relayout(); };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            FormClosed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; };
+            Avatars.Loaded += delegate { UI(() => list.Invalidate()); };
+
+            list.SetItems(accounts);
+            if (settings.Selected != null) foreach (long id in settings.Selected) list.Checked.Add(id);
+            list.SetItems(accounts);
+            UpdateCounts();
+            Avatars.Request(accounts.Select(a => a.UserId));
+        }
+
+        // ================================================================== layout
+
+        Control BuildRail()
+        {
+            var rail = new Panel { Dock = DockStyle.Left, Width = Ui.S(290), BackColor = Ui.Bg };
+
+            // brand block (planet + ORBIT) above the "Accounts" section heading
+            var head = new Panel { Dock = DockStyle.Top, Height = Ui.S(112), BackColor = Ui.Bg };
+            typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(head, true, null);
+            head.Paint += (s, e) =>
+            {
+                var g = e.Graphics;
+                Ui.Smooth(g);
+                Brand.DrawGlow(g, new PointF(Ui.S(34), Ui.S(30)), Ui.S(70), Color.FromArgb(40, Ui.Accent));
+                Brand.DrawStars(g, new Rectangle(0, 0, head.Width, Ui.S(56)), 7, 0.9f, Ui.Sf(1));
+                Brand.DrawPlanet(g, new RectangleF(Ui.S(16), Ui.S(12), Ui.S(34), Ui.S(34)));
+                using (var wf = Brand.WordmarkFont(Ui.Sf(17)))
+                    Brand.DrawTracked(g, "ORBIT", wf, Ui.Text, Ui.S(58), Ui.S(18), Ui.Sf(6.5f));
+                using (var p = new Pen(Ui.Line)) g.DrawLine(p, Ui.S(16), Ui.S(60), head.Width - Ui.S(16), Ui.S(60));
+            };
+            var title = new Label { Text = "Accounts", Font = Ui.BodyBold, ForeColor = Ui.Muted, AutoSize = true, Location = new Point(Ui.S(18), Ui.S(80)), BackColor = Ui.Bg };
+            var add = new FlatButton("Add", ButtonKind.Secondary) { Glyph = Ui.GAdd, Size = new Size(Ui.S(74), Ui.S(30)) };
+            head.Resize += delegate { add.Location = new Point(head.Width - add.Width - Ui.S(14), Ui.S(73)); head.Invalidate(); };
+            add.Click += delegate { AddAccount(); };
+            tips.SetToolTip(add, "Sign in with another Roblox account");
+            head.Controls.AddRange(new Control[] { title, add });
+
+            var foot = new Panel { Dock = DockStyle.Bottom, Height = Ui.S(48), BackColor = Ui.Bg };
+            var all = new FlatButton("Select all", ButtonKind.Ghost) { Bounds = new Rectangle(Ui.S(10), Ui.S(8), Ui.S(84), Ui.S(30)) };
+            all.Click += delegate { list.SetAllChecked(true); };
+            var none = new FlatButton("Clear", ButtonKind.Ghost) { Bounds = new Rectangle(Ui.S(96), Ui.S(8), Ui.S(60), Ui.S(30)) };
+            none.Click += delegate { list.SetAllChecked(false); };
+            countLabel.SetBounds(Ui.S(160), Ui.S(8), Ui.S(116), Ui.S(30));
+            countLabel.TextAlign = ContentAlignment.MiddleRight;
+            countLabel.ForeColor = Ui.Muted;
+            countLabel.Font = Ui.Small;
+            foot.Controls.AddRange(new Control[] { all, none, countLabel });
+            railFoot = foot;
+
+            list.Dock = DockStyle.Fill;
+            list.CheckedChanged += UpdateCounts;
+            list.Activated += a =>
+            {
+                if (expired.Contains(a.UserId) && !grid.Tiles.Any(t => t.Account == a)) SignIn(a);
+                else LaunchAccounts(new List<Account> { a });
+            };
+            list.MenuRequested += ShowAccountMenu;
+            list.AddRequested += AddAccount;
+            list.StatusOf = AccountStatus;
+            list.StatusColorOf = AccountStatusColor;
+
+            rail.Controls.Add(list);
+            rail.Controls.Add(foot);
+            rail.Controls.Add(head);
+            return rail;
+        }
+
+        Control BuildTopBar()
+        {
+            var bar = new Panel { Dock = DockStyle.Top, Height = Ui.S(64), BackColor = Ui.Bg };
+            gameBox.Text = settings.LastPlace ?? "";
+            serverBox.Text = settings.LastJob ?? "";
+            gameBox.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LaunchAccounts(list.CheckedAccounts()); } };
+            serverBox.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LaunchAccounts(list.CheckedAccounts()); } };
+            launchBtn.Font = Ui.BodyBold;
+            launchBtn.Click += delegate { LaunchAccounts(list.CheckedAccounts()); };
+            tips.SetToolTip(serverBox.Box, "Paste a server's Job ID to put everyone in the same server");
+            tips.SetToolTip(layoutBtn, "Grid layout");
+            tips.SetToolTip(settingsBtn, "Settings and tools");
+            layoutBtn.Click += delegate { ShowLayoutMenu(); };
+            settingsBtn.Click += delegate { ShowSettingsMenu(); };
+            foreach (var b in new[] { layoutBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
+            bar.Controls.AddRange(new Control[] { gameBox, serverBox, launchBtn, layoutBtn, settingsBtn });
+            bar.Resize += delegate
+            {
+                int pad = Ui.S(12), y = Ui.S(14), h = Ui.S(36), right = bar.Width - pad;
+                settingsBtn.Location = new Point(right - settingsBtn.Width, y);
+                layoutBtn.Location = new Point(settingsBtn.Left - Ui.S(4) - layoutBtn.Width, y);
+                launchBtn.SetBounds(layoutBtn.Left - Ui.S(14) - Ui.S(128), y, Ui.S(128), h);
+                int serverW = Ui.S(220);
+                serverBox.SetBounds(launchBtn.Left - Ui.S(8) - serverW, y, serverW, h);
+                gameBox.SetBounds(pad, y, Math.Max(Ui.S(120), serverBox.Left - Ui.S(8) - pad), h);
+            };
+            return bar;
+        }
+
+        Control BuildStatusBar()
+        {
+            statusBar.Dock = DockStyle.Bottom;
+            statusBar.Height = Ui.S(30);
+            statusBar.BackColor = Ui.Bg;
+            typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(statusBar, true, null);
+            statusBar.Paint += (s, e) =>
+            {
+                var g = e.Graphics;
+                Ui.Smooth(g);
+                using (var p = new Pen(Ui.Line)) g.DrawLine(p, 0, 0, statusBar.Width, 0);
+                int x = Ui.S(14), h = statusBar.Height, dot = Ui.S(7);
+                bool on = SingletonBypass.Active;
+                using (var b = new SolidBrush(on ? Ui.Green : Ui.Red)) g.FillEllipse(b, x, (h - dot) / 2, dot, dot);
+                x += dot + Ui.S(8);
+                string lockText = on ? "Multi Instance Enabled" : "Multi Instance Disabled - open Settings > Enable Multi Instance";
+                Ui.DrawText(g, lockText, Ui.Small, Ui.Muted, new Rectangle(x, 0, Ui.S(420), h), TextFormatFlags.VerticalCenter);
+                int running = grid.Tiles.Count(t => t.Alive);
+                string right = running == 0 ? "" : running == 1 ? "1 game running" : running + " games running";
+                Size rs = TextRenderer.MeasureText(right, Ui.Small);
+                Ui.DrawText(g, right, Ui.Small, Ui.Muted, new Rectangle(statusBar.Width - rs.Width - Ui.S(14), 0, rs.Width + 2, h), TextFormatFlags.VerticalCenter);
+                int sx = x + TextRenderer.MeasureText(lockText, Ui.Small).Width + Ui.S(24);
+                if (statusText.Length > 0)
+                    Ui.DrawText(g, statusText, Ui.Small, statusError ? Ui.Red : Ui.Text,
+                        new Rectangle(sx, 0, Math.Max(0, statusBar.Width - rs.Width - Ui.S(40) - sx), h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            };
+            return statusBar;
+        }
+
+        void SetStatus(string s, bool error = false)
+        {
+            if (InvokeRequired) { UI(() => SetStatus(s, error)); return; }
+            statusText = s ?? "";
+            statusError = error;
+            statusBar.Invalidate();
+        }
+
+        void UpdateCounts()
+        {
+            int n = list.Checked.Count;
+            countLabel.Text = accounts.Count == 0 ? "" : n + " of " + accounts.Count + " selected";
+            if (railFoot != null) railFoot.Visible = accounts.Count > 0;
+            launchBtn.Text = n > 1 ? "Launch " + n : "Launch";
+            settings.Selected = list.Checked.ToList();
+            AccountStore.SaveSettings(settings);
+        }
+
+        void RestorePlacement()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(settings.Window)) return;
+                string[] p = settings.Window.Split(',');
+                var r = new Rectangle(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]));
+                // only if it is still mostly on a connected screen (monitors change)
+                bool visible = Screen.AllScreens.Any(s =>
+                {
+                    var i = Rectangle.Intersect(s.WorkingArea, r);
+                    return i.Width >= Math.Min(r.Width, Ui.S(300)) && i.Height >= Math.Min(r.Height, Ui.S(200));
+                });
+                if (!visible || r.Width < MinimumSize.Width || r.Height < MinimumSize.Height) return;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+                if (p.Length > 4 && p[4] == "1") WindowState = FormWindowState.Maximized;
+            }
+            catch (Exception) { }
+        }
+
+        void SaveSettings()
+        {
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (b.Width > 0 && b.Height > 0)
+                settings.Window = b.X + "," + b.Y + "," + b.Width + "," + b.Height + "," + (WindowState == FormWindowState.Maximized ? "1" : "0");
+            settings.LastPlace = gameBox.Text.Trim();
+            settings.LastJob = serverBox.Text.Trim();
+            settings.Selected = list.Checked.ToList();
+            AccountStore.SaveSettings(settings);
+        }
+
+        // accounts whose saved login Roblox rejected at the startup check
+        readonly HashSet<long> expired = new HashSet<long>();
+
+        string AccountStatus(Account a)
+        {
+            var t = grid.Tiles.LastOrDefault(x => x.Account == a);
+            if (t == null) return expired.Contains(a.UserId) ? "Sign in again" : "";
+            if (t.Alive) return "Playing";
+            if (t.Failed) return "Failed";
+            if (t.Status == "Closed") return "";
+            return "Starting";
+        }
+
+        Color AccountStatusColor(Account a)
+        {
+            string s = AccountStatus(a);
+            return s == "Playing" ? Ui.Green : s == "Failed" || s == "Sign in again" ? Ui.Red : Ui.Amber;
+        }
+
+        // ================================================================== lifecycle
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            uint m = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT;
+            Native.RegisterHotKey(Handle, HK_GRID, m, (uint)Keys.G);
+            Native.RegisterHotKey(Handle, HK_NEXT, m, (uint)Keys.Right);
+            Native.RegisterHotKey(Handle, HK_PREV, m, (uint)Keys.Left);
+            for (int i = 1; i <= 9; i++) Native.RegisterHotKey(Handle, HK_TILE + i, m, (uint)(Keys.D0 + i));
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ArmSingleton(false);
+            ActiveControl = list;
+            if (Environment.GetEnvironmentVariable("MRG_TEST_COLD") != "1") WarmUpSignIn(1500);
+            CheckLogins();
+            if (accounts.Count == 0) SetStatus("Start by adding an account on the left.");
+
+            // If the app was killed last time, its Roblox windows are still borderless. Take them back.
+            string[] stranded = (Environment.GetEnvironmentVariable("MRG_TEST_STRANDED") ?? "RobloxPlayerBeta|WINDOWSCLIENT").Split('|');
+            int back = AdoptRunning(stranded[0], stranded[1], true);
+            if (back > 0) SetStatus("Picked up " + back + (back == 1 ? " game" : " games") + " that were still open from last time.");
+
+            // test hooks
+            string adopt = Environment.GetEnvironmentVariable("MRG_TEST_ADOPT");
+            if (!string.IsNullOrEmpty(adopt))
+            {
+                string[] p = adopt.Split('|');
+                AdoptRunning(p[0], p.Length > 1 && p[1].Length > 0 ? p[1] : null);
+            }
+            string open = Environment.GetEnvironmentVariable("MRG_TEST_OPEN");
+            if (open == "signin") BeginInvoke((Action)AddAccount);
+            if (open == "signin-late") // test aid: click Add after the background pre-load had time to finish
+            {
+                var lt = new System.Windows.Forms.Timer { Interval = 8000 };
+                lt.Tick += delegate { lt.Dispose(); AddAccount(); };
+                lt.Start();
+            }
+            if (open == "shortcuts") BeginInvoke((Action)ShowShortcuts);
+            if (open == "settings") BeginInvoke((Action)ShowSettingsMenu);
+            if (open == "launch") BeginInvoke((Action)(() => LaunchAccounts(list.CheckedAccounts())));
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x8007) // test aid: write an alignment report
+            {
+                string path = Environment.GetEnvironmentVariable("MRG_TEST_REPORT");
+                if (!string.IsNullOrEmpty(path))
+                    System.IO.File.WriteAllText(path, WindowState + " " + ClientSize.Width + "x" + ClientSize.Height + "\r\n" + grid.AlignmentReport());
+                return;
+            }
+            if (m.Msg == 0x0047 /* WM_WINDOWPOSCHANGED: moved, resized, snapped, maximized, restored */ ||
+                m.Msg == 0x02E0 /* WM_DPICHANGED: dragged to a monitor with different scaling */)
+            {
+                base.WndProc(ref m);
+                if (IsHandleCreated && grid.IsHandleCreated) grid.Sync();
+                return;
+            }
+            if (m.Msg == Native.WM_HOTKEY)
+            {
+                int id = m.WParam.ToInt32();
+                if (id == HK_GRID) { grid.Unfocus(); Native.ForceForeground(Handle); }
+                else if (id == HK_NEXT || id == HK_PREV) Cycle(id == HK_NEXT ? 1 : -1);
+                else if (id > HK_TILE && id <= HK_TILE + 9)
+                {
+                    int n = id - HK_TILE - 1;
+                    if (n < grid.Tiles.Count) { grid.FocusedTile = null; grid.ToggleFocus(grid.Tiles[n]); }
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        // resolution / scaling / monitor layout changed
+        void OnDisplayChanged(object sender, EventArgs e)
+        {
+            UI(() => grid.Relayout());
+        }
+
+        void Cycle(int dir)
+        {
+            var live = grid.Tiles.Where(t => t.Alive).ToList();
+            if (live.Count == 0) return;
+            int cur = live.FindIndex(t => t.Active);
+            var next = live[((cur < 0 ? 0 : cur + dir) % live.Count + live.Count) % live.Count];
+            if (grid.FocusedTile != null) { grid.FocusedTile = next; grid.Relayout(); }
+            grid.Activate(next);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            int live = grid.Tiles.Count(t => t.Alive);
+            if (live > 0 && e.CloseReason == CloseReason.UserClosing)
+            {
+                var r = Dialog.Show(this, "Quit",
+                    (live == 1 ? "1 game is" : live + " games are") + " still running. Close " + (live == 1 ? "it" : "them") + " too?",
+                    "Close games", "Cancel", "Keep them open");
+                if (r == DialogResult.Cancel) { e.Cancel = true; return; }
+                if (r == DialogResult.OK) CloseAll();
+                else ReleaseWindowsNow();
+            }
+            else ReleaseWindowsNow(); // closed by Windows / task manager: never leave games stuck borderless
+            if (warmSignIn != null) { warmSignIn.Dispose(); warmSignIn = null; } // also deletes its browser profile
+            cts.Cancel();
+            qSignal.Set();
+            SaveSettings();
+            base.OnFormClosing(e);
+        }
+
+        void ArmSingleton(bool tellUser)
+        {
+            string msg = SingletonBypass.Acquire();
+            statusBar.Invalidate();
+            if (tellUser || !SingletonBypass.Active) SetStatus(msg, !SingletonBypass.Active);
+        }
+
+        // ================================================================== accounts
+
+        void AddAccount() { SignIn(null); }
+
+        /// <summary>
+        /// Asks Roblox, in the background, whether each saved login still works. Expired ones are
+        /// marked "Sign in again" in the list. Renamed accounts get their new names.
+        /// Network problems are ignored: only a definite "not signed in" from Roblox counts.
+        /// </summary>
+        void CheckLogins()
+        {
+            var snapshot = accounts.ToList();
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (var a in snapshot)
+                {
+                    try
+                    {
+                        var u = RobloxApi.GetAuthenticatedUser(a.Cookie);
+                        UI(() =>
+                        {
+                            expired.Remove(a.UserId);
+                            if (u.Id == a.UserId && (u.Name != a.Username || u.DisplayName != a.DisplayName))
+                            {
+                                a.Username = u.Name;
+                                a.DisplayName = u.DisplayName;
+                                AccountStore.SaveAccounts(accounts);
+                            }
+                            list.Invalidate();
+                        });
+                    }
+                    catch (RobloxApi.LoginExpiredException) { UI(() => { expired.Add(a.UserId); list.Invalidate(); }); }
+                    catch (Exception) { }
+                }
+                UI(() =>
+                {
+                    int n = accounts.Count(a => expired.Contains(a.UserId));
+                    if (n > 0) SetStatus(n == 1 ? "1 account needs to sign in again. Double-click it." : n + " accounts need to sign in again. Double-click one to start.");
+                });
+            });
+        }
+
+        // A sign-in window loaded in the background, so Add shows Roblox's page instantly.
+        SignInDialog warmSignIn;
+
+        void WarmUpSignIn(int delayMs)
+        {
+            var t = new System.Windows.Forms.Timer { Interval = delayMs };
+            t.Tick += delegate
+            {
+                t.Dispose();
+                if (IsDisposed || Disposing || warmSignIn != null) return;
+                try { warmSignIn = new SignInDialog(null); warmSignIn.Prepare(); }
+                catch (Exception) { warmSignIn = null; }
+            };
+            t.Start();
+        }
+
+        void SignIn(Account existingAcc)
+        {
+            var d = warmSignIn ?? new SignInDialog(null);
+            warmSignIn = null;
+            d.ExpectedUser = existingAcc == null ? null : existingAcc.Username;
+            d.StartPosition = FormStartPosition.Manual;
+            d.Location = new Point(Left + (Width - d.Width) / 2, Top + Math.Max(0, (Height - d.Height) / 2));
+            using (d)
+            {
+                try { d.ShowDialog(this); } finally { WarmUpSignIn(1500); }
+                if (d.DialogResult != DialogResult.OK || d.Result == null) return;
+                var r = d.Result;
+                expired.Remove(r.UserId);
+                var existing = accounts.FirstOrDefault(a => a.UserId == r.UserId);
+                if (existing != null)
+                {
+                    existing.Cookie = r.Cookie;
+                    existing.Username = r.Username;
+                    existing.DisplayName = r.DisplayName;
+                    SetStatus("Signed in again as " + r.Username + ".");
+                }
+                else
+                {
+                    accounts.Add(r);
+                    list.Checked.Add(r.UserId);
+                    SetStatus("Added " + r.Username + ".");
+                }
+                AccountStore.SaveAccounts(accounts);
+                list.SetItems(accounts);
+                UpdateCounts();
+                Avatars.Request(new[] { r.UserId }, true);
+            }
+        }
+
+        void ShowAccountMenu(Account a, Point at)
+        {
+            var m = Ui.Menu();
+            Ui.Item(m.Items, "Launch", () => LaunchAccounts(new List<Account> { a }));
+            Ui.Item(m.Items, "Sign in again", () => SignIn(a));
+            Ui.Item(m.Items, "Rename", () => RenameAccount(a));
+            Ui.Item(m.Items, "Copy username", () => Clipboard.SetText(a.Username));
+            Ui.Item(m.Items, "Open profile", () => OpenUrl("https://www.roblox.com/users/" + a.UserId + "/profile"));
+            m.Items.Add(new ToolStripSeparator());
+            Ui.Item(m.Items, "Remove", () => RemoveAccount(a));
+            m.Show(list, at);
+        }
+
+        void RemoveAccount(Account a)
+        {
+            if (Dialog.Show(this, "Remove account", "Remove " + a.Username + " from this app? You can add it again any time.", "Remove", "Cancel") != DialogResult.OK) return;
+            accounts.Remove(a);
+            list.Checked.Remove(a.UserId);
+            AccountStore.SaveAccounts(accounts);
+            list.SetItems(accounts);
+            UpdateCounts();
+        }
+
+        void RenameAccount(Account a)
+        {
+            string s = Dialog.Ask(this, "Rename", "Name shown for @" + a.Username + " (leave empty to use their display name)", a.Alias ?? "");
+            if (s == null) return;
+            a.Alias = s.Trim();
+            AccountStore.SaveAccounts(accounts);
+            list.Invalidate();
+            foreach (var t in grid.Tiles.Where(t => t.Account == a)) { t.Caption = a.Label; t.RefreshHeader(); }
+        }
+
+        static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        // ================================================================== launching
+
+        void LaunchAccounts(List<Account> accs)
+        {
+            if (accounts.Count == 0) { SetStatus("Add an account first.", true); AddAccount(); return; }
+            if (accs.Count == 0) { SetStatus("Tick the accounts you want to play on the left.", true); return; }
+            if (gameBox.Text.Trim().Length == 0) { SetStatus("Paste a game link or place ID first.", true); gameBox.Box.Focus(); return; }
+            JoinTarget target;
+            try { target = JoinTarget.Parse(gameBox.Text, serverBox.Text); }
+            catch (Exception ex) { SetStatus(ex.Message, true); gameBox.Box.Focus(); return; }
+            SaveSettings();
+            if (!SingletonBypass.Active) ArmSingleton(false);
+
+            int queued = 0, skipped = 0;
+            foreach (var a in accs)
+            {
+                var busy = grid.Tiles.FirstOrDefault(t => t.Account == a && (t.Alive || (!t.Failed && t.Status != "Closed")));
+                if (busy != null) { skipped++; continue; }
+                foreach (var old in grid.Tiles.Where(t => t.Account == a).ToArray()) grid.RemoveTile(old);
+                Enqueue(grid.AddTile(a.Label, a, target));
+                queued++;
+            }
+            if (queued == 0) SetStatus(skipped == 1 ? "That account is already playing." : "Those accounts are already playing.");
+            else SetStatus("Starting " + queued + (queued == 1 ? " game" : " games") + (skipped > 0 ? " (" + skipped + " already playing)" : "") + ".");
+            list.Invalidate();
+            statusBar.Invalidate();
+        }
+
+        void Enqueue(Tile t)
+        {
+            t.Status = "Waiting";
+            t.Failed = false;
+            t.RefreshHeader();
+            lock (qLock) queue.Enqueue(t);
+            qSignal.Set();
+        }
+
+        void WorkerLoop()
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                Tile t = null;
+                lock (qLock) if (queue.Count > 0) t = queue.Dequeue();
+                if (t == null) { qSignal.WaitOne(); continue; }
+                if (t.IsDisposed) continue;
+
+                Action<string> status = s => UI(() => { if (!t.IsDisposed) { t.Status = s; t.RefreshHeader(); list.Invalidate(); } });
+                Action<string> fail = s => UI(() =>
+                {
+                    if (t.IsDisposed) return;
+                    t.Status = s; t.Failed = true; t.RefreshHeader(); list.Invalidate();
+                    SetStatus(t.Caption + ": " + s, true);
+                });
+                try
+                {
+                    int pid;
+                    IntPtr hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, cts.Token, out pid);
+                    if (hwnd == IntPtr.Zero)
+                    {
+                        if (!cts.IsCancellationRequested) fail("Roblox didn't open in time. Try Rejoin.");
+                        continue;
+                    }
+                    UI(() =>
+                    {
+                        if (t.IsDisposed) return;
+                        grid.Attach(t, hwnd, pid);
+                        list.Invalidate();
+                        statusBar.Invalidate();
+                        SetStatus(t.Caption + " is in the game.");
+                    });
+                    cts.Token.WaitHandle.WaitOne(settings.LaunchDelaySeconds * 1000);
+                }
+                catch (Exception ex)
+                {
+                    fail(ex.Message);
+                }
+            }
+        }
+
+        bool IsClaimed(IntPtr h)
+        {
+            try { return (bool)Invoke((Func<bool>)(() => grid.Tiles.Any(t => t.Hwnd == h))); }
+            catch (Exception) { return true; } // form is closing
+        }
+
+        void UI(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(a); } catch (InvalidOperationException) { }
+        }
+
+        int AdoptRunning(string processName, string cls, bool strandedOnly = false)
+        {
+            var pids = processName.StartsWith("pid:") // test aid: one specific process
+                ? new HashSet<uint> { uint.Parse(processName.Substring(4)) }
+                : new HashSet<uint>(Process.GetProcessesByName(processName).Select(p => (uint)p.Id));
+            int n = 0;
+            foreach (var h in Native.TopLevelWindowsOf(pids, cls))
+            {
+                if (grid.Tiles.Any(x => x.Hwnd == h) || h == Handle) continue;
+                if (strandedOnly && (Native.GetLong(h, Native.GWL_STYLE) & Native.WS_CAPTION) != 0) continue;
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                var t = grid.AddTile("Roblox " + (grid.Tiles.Count + 1), null, null);
+                grid.Attach(t, h, (int)pid);
+                n++;
+            }
+            if (!strandedOnly)
+                SetStatus(n == 0 ? "No other Roblox windows are open." : n == 1 ? "Brought in 1 window." : "Brought in " + n + " windows.");
+            statusBar.Invalidate();
+            return n;
+        }
+
+        /// <summary>Gives every window back its normal frame. Called on any exit, including crashes.</summary>
+        public void ReleaseWindowsNow()
+        {
+            foreach (var t in grid.Tiles.ToArray())
+            {
+                try { grid.Detach(t, true); } catch { }
+            }
+        }
+
+        void CloseAll()
+        {
+            foreach (var t in grid.Tiles.ToArray()) CloseClient(t);
+        }
+
+        void ReleaseAll()
+        {
+            foreach (var t in grid.Tiles) grid.Detach(t, true);
+            foreach (var t in grid.Tiles.ToArray()) grid.RemoveTile(t);
+            list.Invalidate();
+            statusBar.Invalidate();
+        }
+
+        void CloseClient(Tile t)
+        {
+            if (t.Pid > 0)
+            {
+                try { using (var p = Process.GetProcessById(t.Pid)) p.Kill(); } catch { }
+            }
+            else if (t.Alive) Native.PostMessage(t.Hwnd, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            grid.RemoveTile(t);
+            list.Invalidate();
+            statusBar.Invalidate();
+        }
+
+        // ================================================================== menus
+
+        void ShowTileMenu(Tile t)
+        {
+            var m = Ui.Menu();
+            Ui.Item(m.Items, grid.FocusedTile == t ? "Back to grid" : "Make bigger", () => grid.ToggleFocus(t));
+            if (t.Account != null && t.Target != null)
+                Ui.Item(m.Items, "Rejoin", () =>
+                {
+                    if (t.Pid > 0) { try { using (var p = Process.GetProcessById(t.Pid)) p.Kill(); } catch { } }
+                    t.Hwnd = IntPtr.Zero; t.Attached = false; t.Pid = 0;
+                    Enqueue(t);
+                });
+            if (t.Target != null)
+                Ui.Item(m.Items, "Copy game link", () => Clipboard.SetText(GameLink(t.Target)));
+            m.Items.Add(new ToolStripSeparator());
+            if (t.Alive)
+                Ui.Item(m.Items, "Pop out (keep playing in its own window)", () => { grid.Detach(t, true); grid.RemoveTile(t); list.Invalidate(); });
+            Ui.Item(m.Items, t.Alive ? "Close game" : "Remove", () => CloseClient(t));
+            m.Show(t.BtnMenu, new Point(t.BtnMenu.Width - m.PreferredSize.Width, t.BtnMenu.Height + Ui.S(2)));
+        }
+
+        static string GameLink(JoinTarget t)
+        {
+            string url = "https://www.roblox.com/games/" + t.PlaceId;
+            if (!string.IsNullOrEmpty(t.LinkCode)) url += "?privateServerLinkCode=" + Uri.EscapeDataString(t.LinkCode);
+            else if (!string.IsNullOrEmpty(t.JobId)) url = "https://www.roblox.com/games/start?placeId=" + t.PlaceId + "&gameInstanceId=" + t.JobId;
+            return url;
+        }
+
+        void ShowLayoutMenu()
+        {
+            var m = Ui.Menu();
+            foreach (string l in Layouts)
+            {
+                string key = l;
+                Ui.Item(m.Items, l == "Auto" ? "Auto (fits the window)" : l.Replace(" x ", " \u00D7 "), () =>
+                {
+                    grid.LayoutMode = key;
+                    settings.Layout = key;
+                    grid.Relayout();
+                    SaveSettings();
+                }, grid.LayoutMode == l);
+            }
+            m.Show(layoutBtn, new Point(layoutBtn.Width - m.PreferredSize.Width, layoutBtn.Height + Ui.S(4)));
+        }
+
+        void ShowSettingsMenu()
+        {
+            var m = Ui.Menu();
+            var mode = Ui.Item(m.Items, "Window mode", null);
+            Ui.Item(mode.DropDownItems, "Overlay (recommended)", () => SetMode(false), !grid.Embedded);
+            Ui.Item(mode.DropDownItems, "Embedded", () => SetMode(true), grid.Embedded);
+            StyleDropDown(mode);
+            var wait = Ui.Item(m.Items, "Time between launches", null);
+            foreach (int d in Delays)
+            {
+                int sec = d;
+                Ui.Item(wait.DropDownItems, d == 0 ? "No wait" : d + " seconds", () => { settings.LaunchDelaySeconds = sec; SaveSettings(); }, settings.LaunchDelaySeconds == d);
+            }
+            StyleDropDown(wait);
+            m.Items.Add(new ToolStripSeparator());
+            Ui.Item(m.Items, "Bring in open Roblox windows", () => AdoptRunning("RobloxPlayerBeta", "WINDOWSCLIENT"));
+            Ui.Item(m.Items, "Pop out all windows", ReleaseAll, false, grid.Tiles.Count > 0);
+            Ui.Item(m.Items, "Close all games", () =>
+            {
+                if (Dialog.Show(this, "Close all games", "Close every game in the grid?", "Close all", "Cancel") == DialogResult.OK) CloseAll();
+            }, false, grid.Tiles.Count > 0);
+            m.Items.Add(new ToolStripSeparator());
+            Ui.Item(m.Items, "Enable Multi Instance", () => ArmSingleton(true));
+            Ui.Item(m.Items, "Keyboard shortcuts", ShowShortcuts);
+            Ui.Item(m.Items, "Open data folder", () => OpenUrl(AccountStore.Dir));
+            m.Show(settingsBtn, new Point(settingsBtn.Width - m.PreferredSize.Width, settingsBtn.Height + Ui.S(4)));
+        }
+
+        static void StyleDropDown(ToolStripMenuItem item)
+        {
+            var dd = (ToolStripDropDownMenu)item.DropDown;
+            dd.Renderer = new DarkMenuRenderer();
+            dd.ShowImageMargin = false;
+            dd.ShowCheckMargin = true;
+            dd.BackColor = Ui.Raised;
+        }
+
+        void SetMode(bool embedded)
+        {
+            grid.SetEmbedded(embedded);
+            settings.Embedded = embedded;
+            SaveSettings();
+        }
+
+        void ShowShortcuts()
+        {
+            Dialog.Shortcuts(this, new[]
+            {
+                new[] { "Ctrl + Alt + 1-9", "Make that game bigger" },
+                new[] { "Ctrl + Alt + \u2192", "Next game" },
+                new[] { "Ctrl + Alt + \u2190", "Previous game" },
+                new[] { "Ctrl + Alt + G", "Back to the grid" },
+            },
+            "These work even while you're in a game. Double-click an account to launch just that one, or right-click it for more.");
+        }
+    }
+}
