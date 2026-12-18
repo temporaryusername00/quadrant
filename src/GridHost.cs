@@ -61,7 +61,7 @@ namespace MultiRobloxGrid
             tips.SetToolTip(BtnFocus, "Make bigger (Ctrl+Alt+" + Math.Max(1, Index) + ")");
 
             Body.Dock = DockStyle.Fill;
-            Body.BackColor = Color.FromArgb(7, 5, 15);
+            Body.BackColor = Ui.Deep;
             Body.Paint += PaintBody;
             Body.Resize += delegate { Body.Invalidate(); PlaceRetry(); };
             BtnRetry.Size = new Size(Ui.S(120), Ui.S(32));
@@ -178,6 +178,11 @@ namespace MultiRobloxGrid
             timer.Interval = 250;
             timer.Tick += delegate { Sync(); };
             timer.Start();
+            Theme.Changed += delegate
+            {
+                if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
+                Invalidate(true);
+            };
         }
 
         // the space backdrop is drawn once per size and reused

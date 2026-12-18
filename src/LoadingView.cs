@@ -29,6 +29,7 @@ namespace MultiRobloxGrid
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
             BackColor = Ui.Bg;
+            Theme.Changed += OnThemeChanged;
             timer.Tick += delegate
             {
                 if (!Visible || !IsHandleCreated) { timer.Stop(); return; }
@@ -58,6 +59,8 @@ namespace MultiRobloxGrid
             base.OnResize(e);
             DropBackdrop();
         }
+
+        void OnThemeChanged() { DropBackdrop(); Invalidate(); }
 
         void DropBackdrop()
         {
@@ -142,7 +145,7 @@ namespace MultiRobloxGrid
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Dispose(); DropBackdrop(); }
+            if (disposing) { Theme.Changed -= OnThemeChanged; timer.Dispose(); DropBackdrop(); }
             base.Dispose(disposing);
         }
     }

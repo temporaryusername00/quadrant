@@ -37,7 +37,11 @@ namespace MultiRobloxGrid
         public List<long> Selected { get; set; }
         /// <summary>Last window placement: "x,y,width,height,maximized".</summary>
         public string Window { get; set; }
-        public Settings() { Layout = "Auto"; LaunchDelaySeconds = 3; }
+        /// <summary>Theme name (Violet, Ocean, ... or Custom), its custom color (ARGB) and the matte finish.</summary>
+        public string Theme { get; set; }
+        public int ThemeColor { get; set; }
+        public bool Matte { get; set; }
+        public Settings() { Layout = "Auto"; LaunchDelaySeconds = 3; Theme = "Violet"; }
     }
 
     /// <summary>

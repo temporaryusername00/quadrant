@@ -31,6 +31,8 @@ namespace MultiRobloxGrid
             try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }
             catch { try { Native.SetProcessDPIAware(); } catch { } }
             Ui.Init();
+            var saved = AccountStore.LoadSettings();
+            Theme.Apply(saved.Theme, System.Drawing.Color.FromArgb(saved.ThemeColor), saved.Matte);
             SignInDialog.CleanupStaleProfiles();
 
             bool createdNew;

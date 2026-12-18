@@ -22,6 +22,14 @@ namespace MultiRobloxGrid
 
         public static readonly Color Ink = Color.FromArgb(244, 242, 255);   // the near-white of the mark
 
+        // Theme-able art colors (the app's Theme menu sets these; defaults are the violet brand, which
+        // build.ps1 also uses for the .ico). Matte = flat fills only: no gradients, glows or sheen.
+        public static Color TileTop = Color.FromArgb(138, 106, 255);
+        public static Color TileBottom = Color.FromArgb(92, 58, 222);
+        public static Color MarkPlanet = Color.FromArgb(140, 110, 255);
+        public static Color StarTint = Color.FromArgb(190, 170, 255);
+        public static bool Matte;
+
         const float Tilt = -21f;
 
         /// <summary>
@@ -107,10 +115,13 @@ namespace MultiRobloxGrid
             var box = new RectangleF(r.X + (r.Width - s) / 2f, r.Y + (r.Height - s) / 2f, s, s);
             using (var path = RoundedSquare(box, s * 0.25f))
             {
-                using (var lg = new LinearGradientBrush(new RectangleF(box.X, box.Y - 1, box.Width, box.Height + 2),
-                           Color.FromArgb(138, 106, 255), Color.FromArgb(92, 58, 222), LinearGradientMode.Vertical))
-                    g.FillPath(lg, path);
-                if (s >= 28)
+                if (Matte)
+                    using (var b = new SolidBrush(Mix(TileTop, TileBottom, 0.55f))) g.FillPath(b, path);
+                else
+                    using (var lg = new LinearGradientBrush(new RectangleF(box.X, box.Y - 1, box.Width, box.Height + 2),
+                               TileTop, TileBottom, LinearGradientMode.Vertical))
+                        g.FillPath(lg, path);
+                if (s >= 28 && !Matte)
                 {
                     // a hairline of light along the top edge: the tile reads as an object, not a sticker
                     using (var fade = new LinearGradientBrush(new RectangleF(box.X, box.Y - 1, box.Width, box.Height * 0.4f),
@@ -129,6 +140,12 @@ namespace MultiRobloxGrid
             float ms = s * (s <= 20 ? 0.80f : 0.70f);
             DrawMark(g, new RectangleF(box.X + (s - ms) / 2f, box.Y + (s - ms) / 2f, ms, ms), Ink, Ink, weight, s >= 20);
             g.SmoothingMode = oldSmooth;
+        }
+
+        public static Color Mix(Color a, Color b, float k)
+        {
+            return Color.FromArgb((int)(a.A + (b.A - a.A) * k), (int)(a.R + (b.R - a.R) * k),
+                (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
         }
 
         static GraphicsPath RoundedSquare(RectangleF b, float rad)
@@ -152,7 +169,7 @@ namespace MultiRobloxGrid
         /// <summary>The mark in brand colors for dark backgrounds (violet planet, near-white ring and moon).</summary>
         public static void DrawPlanet(Graphics g, RectangleF r, bool glow = false, bool bold = false, int alpha = 255)
         {
-            DrawMark(g, r, Color.FromArgb(alpha, 140, 110, 255), Color.FromArgb(alpha, Ink), bold ? 1.4f : 1f);
+            DrawMark(g, r, Color.FromArgb(alpha, MarkPlanet), Color.FromArgb(alpha, Ink), bold ? 1.4f : 1f);
         }
 
         static readonly Dictionary<int, Bitmap> glowCache = new Dictionary<int, Bitmap>();
@@ -163,7 +180,7 @@ namespace MultiRobloxGrid
         /// </summary>
         public static void DrawGlow(Graphics g, PointF c, float radius, Color color)
         {
-            if (radius < 2 || color.A == 0) return;
+            if (radius < 2 || color.A == 0 || Matte) return;
             Bitmap tex;
             lock (glowCache)
                 if (!glowCache.TryGetValue(color.ToArgb(), out tex))
@@ -210,7 +227,7 @@ namespace MultiRobloxGrid
                 {
                     float d = (0.6f + (float)rnd.NextDouble() * (kind > 0.93 ? 1.6f : 0.9f)) * scale;
                     int a = 30 + rnd.Next(kind > 0.93 ? 170 : 90);
-                    Color c = rnd.Next(4) == 0 ? Color.FromArgb(a, 190, 170, 255) : Color.FromArgb(a, 235, 232, 255);
+                    Color c = rnd.Next(4) == 0 ? Color.FromArgb(a, StarTint) : Color.FromArgb(a, 235, 232, 255);
                     using (var b = new SolidBrush(c)) g.FillEllipse(b, x - d / 2, y - d / 2, d, d);
                 }
             }
@@ -219,7 +236,7 @@ namespace MultiRobloxGrid
 
         public static void DrawSparkle(Graphics g, float x, float y, float len, int alpha)
         {
-            DrawGlow(g, new PointF(x, y), len * 0.9f, Color.FromArgb(alpha / 3, 200, 186, 255));
+            DrawGlow(g, new PointF(x, y), len * 0.9f, Color.FromArgb(alpha / 3, StarTint));
             using (var path = new GraphicsPath())
             {
                 float w = Math.Max(0.6f, len * 0.16f);

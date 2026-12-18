@@ -153,8 +153,9 @@ namespace MultiRobloxGrid
             {
                 if (on)
                 {
-                    using (var b = new LinearGradientBrush(box, Ui.Accent, Ui.AccentHi, LinearGradientMode.ForwardDiagonal)) g.FillPath(b, path);
-                    Ui.DrawText(g, Ui.GCheck, Ui.IconSmall, Color.White, Rectangle.Round(box), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    if (Brand.Matte) using (var b = new SolidBrush(Ui.Accent)) g.FillPath(b, path);
+                    else using (var b = new LinearGradientBrush(box, Ui.Accent, Ui.AccentHi, LinearGradientMode.ForwardDiagonal)) g.FillPath(b, path);
+                    Ui.DrawText(g, Ui.GCheck, Ui.IconSmall, Ui.OnAccent, Rectangle.Round(box), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 else using (var p = new Pen(Ui.LineStrong, Ui.Sf(1.4f))) g.DrawPath(p, path);
             }

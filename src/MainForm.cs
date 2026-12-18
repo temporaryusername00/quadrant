@@ -19,6 +19,7 @@ namespace MultiRobloxGrid
         readonly FlatButton launchBtn = new FlatButton("Launch", ButtonKind.Primary) { Glyph = Ui.GPlay };
         readonly FlatButton layoutBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GGrid };
         readonly FlatButton settingsBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GSettings };
+        readonly FlatButton themeBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GTheme };
         readonly Label countLabel = new Label();
         Panel railFoot;
         readonly Panel statusBar = new Panel();
@@ -153,16 +154,19 @@ namespace MultiRobloxGrid
             tips.SetToolTip(serverBox.Box, "Paste a server's Job ID to put everyone in the same server");
             tips.SetToolTip(layoutBtn, "Grid layout");
             tips.SetToolTip(settingsBtn, "Settings and tools");
+            tips.SetToolTip(themeBtn, "Theme");
             layoutBtn.Click += delegate { ShowLayoutMenu(); };
             settingsBtn.Click += delegate { ShowSettingsMenu(); };
-            foreach (var b in new[] { layoutBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
-            bar.Controls.AddRange(new Control[] { gameBox, serverBox, launchBtn, layoutBtn, settingsBtn });
+            themeBtn.Click += delegate { ShowThemeMenu(); };
+            foreach (var b in new[] { themeBtn, layoutBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
+            bar.Controls.AddRange(new Control[] { gameBox, serverBox, launchBtn, themeBtn, layoutBtn, settingsBtn });
             bar.Resize += delegate
             {
                 int pad = Ui.S(12), y = Ui.S(14), h = Ui.S(36), right = bar.Width - pad;
                 settingsBtn.Location = new Point(right - settingsBtn.Width, y);
                 layoutBtn.Location = new Point(settingsBtn.Left - Ui.S(4) - layoutBtn.Width, y);
-                launchBtn.SetBounds(layoutBtn.Left - Ui.S(14) - Ui.S(128), y, Ui.S(128), h);
+                themeBtn.Location = new Point(layoutBtn.Left - Ui.S(4) - themeBtn.Width, y);
+                launchBtn.SetBounds(themeBtn.Left - Ui.S(14) - Ui.S(128), y, Ui.S(128), h);
                 int serverW = Ui.S(220);
                 serverBox.SetBounds(launchBtn.Left - Ui.S(8) - serverW, y, serverW, h);
                 gameBox.SetBounds(pad, y, Math.Max(Ui.S(120), serverBox.Left - Ui.S(8) - pad), h);
@@ -311,6 +315,20 @@ namespace MultiRobloxGrid
             }
             if (open == "shortcuts") BeginInvoke((Action)ShowShortcuts);
             if (open == "settings") BeginInvoke((Action)ShowSettingsMenu);
+            if (open == "theme") BeginInvoke((Action)ShowThemeMenu);
+            string liveTheme = Environment.GetEnvironmentVariable("MRG_TEST_THEME"); // test aid: "Name" or "Name|matte", applied live
+            if (!string.IsNullOrEmpty(liveTheme))
+            {
+                var t = new System.Windows.Forms.Timer { Interval = 1200 };
+                t.Tick += delegate
+                {
+                    t.Dispose();
+                    string[] p = liveTheme.Split('|');
+                    SetTheme(p[0], p[0] == Theme.CustomName && p.Length > 2 ? ColorTranslator.FromHtml(p[2]) : Theme.CustomColor, p.Length > 1 && p[1] == "matte");
+                    if (open == "theme-after") ShowThemeMenu();
+                };
+                t.Start();
+            }
             if (open == "launch") BeginInvoke((Action)(() => LaunchAccounts(list.CheckedAccounts())));
         }
 
@@ -709,6 +727,36 @@ namespace MultiRobloxGrid
                 }, grid.LayoutMode == l);
             }
             m.Show(layoutBtn, new Point(layoutBtn.Width - m.PreferredSize.Width, layoutBtn.Height + Ui.S(4)));
+        }
+
+        /// <summary>Theme popup: a row of color circles (last one = any color) and the Matte finish switch.</summary>
+        void ShowThemeMenu()
+        {
+            var picker = new ThemePicker();
+            var host = new ToolStripControlHost(picker) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = picker.Size };
+            var m = new ToolStripDropDown { Renderer = new DarkMenuRenderer(), Padding = new Padding(1), BackColor = Ui.Raised };
+            m.Items.Add(host);
+            picker.Picked = (name, c, matte) => { SetTheme(name, c, matte); m.BackColor = Ui.Raised; };
+            picker.PickCustom = () => { m.Close(); PickCustomColor(); };
+            m.Closed += delegate { BeginInvoke((Action)(() => m.Dispose())); };
+            m.Show(themeBtn, new Point(themeBtn.Width - m.PreferredSize.Width, themeBtn.Height + Ui.S(4)));
+        }
+
+        void PickCustomColor()
+        {
+            using (var d = new ColorDialog { FullOpen = true, Color = Theme.CustomColor, AnyColor = true })
+                if (d.ShowDialog(this) == DialogResult.OK) SetTheme(Theme.CustomName, d.Color, Theme.Matte);
+        }
+
+        void SetTheme(string name, Color custom, bool matte)
+        {
+            Theme.Apply(name, custom, matte);
+            settings.Theme = Theme.Current;
+            settings.ThemeColor = Theme.CustomColor.ToArgb();
+            settings.Matte = Theme.Matte;
+            SaveSettings();
+            // the pre-loaded sign-in page was trimmed with the old background color: load a fresh one
+            if (warmSignIn != null) { warmSignIn.Dispose(); warmSignIn = null; WarmUpSignIn(800); }
         }
 
         void ShowSettingsMenu()

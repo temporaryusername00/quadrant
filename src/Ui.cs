@@ -12,22 +12,29 @@ namespace MultiRobloxGrid
     internal static class Ui
     {
         // Orbit palette: deep space background (title bar included), violet accents.
-        public static readonly Color Bg = Brand.Space;                          // #0B0916
-        public static readonly Color Surface = Color.FromArgb(20, 16, 37);
-        public static readonly Color Raised = Color.FromArgb(29, 24, 54);
-        public static readonly Color Hover = Color.FromArgb(40, 32, 76);
-        public static readonly Color Line = Color.FromArgb(36, 30, 64);
-        public static readonly Color LineStrong = Color.FromArgb(74, 62, 128);
-        public static readonly Color Text = Color.FromArgb(243, 241, 252);
-        public static readonly Color Muted = Color.FromArgb(166, 160, 196);
-        public static readonly Color Faint = Color.FromArgb(110, 103, 146);
-        public static readonly Color Accent = Brand.Violet;                     // #7C5CF6
-        public static readonly Color AccentHi = Brand.VioletHi;
-        public static readonly Color Pill = Color.FromArgb(48, 37, 96);         // active / hovered pill
-        public static readonly Color PillLine = Color.FromArgb(104, 84, 186);
+        public static Color Bg = Brand.Space;                          // #0B0916
+        public static Color Surface = Color.FromArgb(20, 16, 37);
+        public static Color Raised = Color.FromArgb(29, 24, 54);
+        public static Color Hover = Color.FromArgb(40, 32, 76);
+        public static Color Line = Color.FromArgb(36, 30, 64);
+        public static Color LineStrong = Color.FromArgb(74, 62, 128);
+        public static Color Text = Color.FromArgb(243, 241, 252);
+        public static Color Muted = Color.FromArgb(166, 160, 196);
+        public static Color Faint = Color.FromArgb(110, 103, 146);
+        public static Color Accent = Brand.Violet;                     // #7C5CF6
+        public static Color AccentHi = Brand.VioletHi;
+        public static Color Pill = Color.FromArgb(48, 37, 96);         // active / hovered pill
+        public static Color PillLine = Color.FromArgb(104, 84, 186);
+        public static Color Deep = Color.FromArgb(7, 5, 15);                     // game tile body
         public static readonly Color Green = Color.FromArgb(88, 214, 141);
         public static readonly Color Amber = Color.FromArgb(240, 182, 82);
         public static readonly Color Red = Color.FromArgb(248, 106, 122);
+
+        /// <summary>Text/icon color for things drawn on the accent: white, or near-black on light accents (Mint, Graphite...).</summary>
+        public static Color OnAccent
+        {
+            get { return Accent.R * 0.299 + Accent.G * 0.587 + Accent.B * 0.114 > 150 ? Bg : Color.White; }
+        }
 
         public static string Hex(Color c) { return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2"); }
 
@@ -53,7 +60,7 @@ namespace MultiRobloxGrid
         // Segoe Fluent / MDL2 glyphs
         public const string GAdd = "\uE710", GMore = "\uE712", GSettings = "\uE713", GPlay = "\uE768",
             GExpand = "\uE740", GCollapse = "\uE73F", GClose = "\uE711", GGrid = "\uF0E2", GCheck = "\uE73E",
-            GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765";
+            GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765", GTheme = "\uE790";
 
         static bool HasFont(string name)
         {
@@ -242,8 +249,9 @@ namespace MultiRobloxGrid
                 case ButtonKind.Primary:
                     gradient = Enabled;
                     fill = Ui.Raised;
-                    fg = Enabled ? Color.White : Ui.Faint;
-                    border = Enabled ? Color.FromArgb(hover ? 210 : 150, 196, 178, 255) : Ui.Line;
+                    fg = Enabled ? Ui.OnAccent : Ui.Faint;
+                    border = Enabled ? Color.FromArgb(hover ? 210 : 150, Brand.Mix(Ui.AccentHi, Color.White, 0.4f)) : Ui.Line;
+                    if (Brand.Matte && Enabled) border = Color.Empty;
                     break;
                 case ButtonKind.Secondary:
                     fill = down ? Ui.Raised : hover ? Ui.Pill : Ui.Surface;
@@ -259,11 +267,16 @@ namespace MultiRobloxGrid
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = Ui.Round(r, Ui.Sf(Radius)))
             {
-                if (gradient)
+                if (gradient && Brand.Matte)
                 {
-                    // the "Get Orbit" button: violet, brighter toward the right, a soft highlight on top
+                    // matte: one flat accent fill, a touch lighter on hover and darker when pressed
+                    using (var b = new SolidBrush(Shift(Ui.Accent, down ? -18 : hover ? 14 : 0))) g.FillPath(b, path);
+                }
+                else if (gradient)
+                {
+                    // accent, brighter toward the right, a soft highlight on top
                     int lift = down ? -18 : hover ? 16 : 0;
-                    Color a = Shift(Ui.Accent, lift), b2 = Shift(Color.FromArgb(150, 122, 255), lift);
+                    Color a = Shift(Ui.Accent, lift), b2 = Shift(Brand.Mix(Ui.Accent, Ui.AccentHi, 0.55f), lift);
                     using (var lg = new LinearGradientBrush(new RectangleF(0, 0, Width, Height), a, b2, LinearGradientMode.Horizontal))
                         g.FillPath(lg, path);
                     using (var sheen = new LinearGradientBrush(new RectangleF(0, 0, Width, Height / 2f + 1),
