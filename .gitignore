@@ -1,0 +1,8 @@
+# build output
+bin/
+*.tmp
+
+# never commit saved logins or settings
+accounts.dat
+settings.json
+avatars/
