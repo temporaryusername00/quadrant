@@ -1,35 +1,37 @@
-# Orbit
+<p align="center"><img src="docs/banner.png" alt="Orbit Manager"></p>
+
+# Orbit Manager
 
 Run several Roblox accounts at once and play them side by side in one window.
 
-[Download the latest release](../../releases/latest)
+**[Download the latest release](../../releases/latest)**
 
-Orbit lets you start as many Roblox games as you have accounts, then shows each game in its own tile of a grid. Click a tile and you're playing that game, with normal mouse and keyboard. Resize the window and every game moves and resizes with it.
+Orbit Manager lets you start as many Roblox games as you have accounts, then shows each game in its own tile of a grid. Click a tile and you're playing that game, with normal mouse and keyboard. Resize the window and every game moves and resizes with it.
 
 > [!NOTE]
 > Running more than one Roblox game at a time is your own choice to make. Follow Roblox's Terms of Use, and don't use alt accounts for anything that breaks them.
 
 ## Features
 - **Many games, one window.** Multi Instance is built in. Games are laid out in a grid that rearranges itself to fit the window: side by side when it's wide, stacked when it's tall.
-- **Real Roblox sign-in.** Add an account on Roblox's own login page, trimmed down to just the login. Captcha, 2-step codes and Quick Sign-in all work. Orbit never sees your password.
+- **Real Roblox sign-in.** Add an account on Roblox's own login page, trimmed down to just the login. Captcha, 2-step codes and Quick Sign-in all work. Orbit Manager never sees your password.
 - **One click to focus.** Make any game fill the window, then jump back to the grid. Hotkeys switch between games.
 - **Same server for everyone.** Paste a game link and a server ID, and every account joins the same server. Private server links work too.
 - **Logins checked for you.** Saved logins are checked when the app opens. Expired ones are marked, and double-clicking one signs it in again.
-- **Never leaves games stuck.** If Orbit crashes or is force-closed, the games keep running and go back into the grid the next time you open it.
+- **Never leaves games stuck.** If Orbit Manager crashes or is force-closed, the games keep running and go back into the grid the next time you open it.
 
 | Main window | Signing in | Nothing running yet |
 |---|---|---|
 | ![Main window](docs/main.png) | ![Signing in](docs/sign-in.png) | ![Empty](docs/empty.png) |
 
 ## Getting started
-1. Download **Orbit.zip** from the latest release and unzip it anywhere.
-2. Open **Orbit.exe**.
+1. Download **OrbitManager.zip** from the latest release and unzip it anywhere.
+2. Open **OrbitManager.exe**.
 3. Click **Add** and sign in to a Roblox account. Do this once for each account.
 4. Paste a game link or place ID into the bar at the top.
 5. Tick the accounts you want and press **Launch**. Games open one at a time and each gets its own tile.
 6. Click a tile to play that game.
 
-Orbit needs the Microsoft Edge WebView2 Runtime for signing in. It's built into Windows 11. On Windows 10 you may need to [install it](https://developer.microsoft.com/microsoft-edge/webview2/).
+Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's built into Windows 11. On Windows 10 you may need to [install it](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 ## Using the app
 
@@ -51,23 +53,23 @@ Orbit needs the Microsoft Edge WebView2 Runtime for signing in. It's built into 
 
 ## What happens to your login
 - You sign in on Roblox's own website, in a browser built into the app. Your password goes only to Roblox.
-- Orbit keeps only the account's login cookie, encrypted with your Windows login (DPAPI), in `%APPDATA%\MultiRobloxGrid\accounts.dat`. Only your Windows user on this PC can read it. Don't share that file.
+- Orbit Manager keeps only the account's login cookie, encrypted with your Windows login (DPAPI), in `%APPDATA%\MultiRobloxGrid\accounts.dat`. Only your Windows user on this PC can read it. Don't share that file.
 - The sign-in browser keeps only its file cache, so it opens fast. Its cookies, site data, history and autofill are wiped before every sign-in and again as soon as the login is captured.
 
 ## Folders
 
 | Folder | What's in it |
 |---|---|
-| `Orbit.exe` | The app (in the release download) |
+| `OrbitManager.exe` | The app (in the release download) |
 | `src/` | The app's source code (C#, WinForms) |
 | `lib/` | Microsoft's WebView2 SDK, used for the sign-in window |
 | `docs/` | Screenshots for this page |
 | `%APPDATA%\MultiRobloxGrid\` | Your accounts (encrypted) and settings. Never in the repo |
 
 ## How it works
-- **Multi Instance.** Roblox allows one game at a time by claiming a named Windows object, `ROBLOX_singletonEvent`. Orbit claims that name first, so every client can start. If a game was already open, Orbit releases that game's claim.
-- **Launching.** Orbit trades the login cookie for a one-time ticket from Roblox and starts `RobloxPlayerBeta.exe` with it. It finds the client in the official Roblox, Bloxstrap, Fishstrap and Voidstrap folders. If the client is out of date, it launches through your bootstrapper so it updates first.
-- **The grid.** In Overlay mode each game window loses its border and is pinned exactly over its tile. Orbit keeps it there as you move, resize, snap or maximize the window.
+- **Multi Instance.** Roblox allows one game at a time by claiming a named Windows object, `ROBLOX_singletonEvent`. Orbit Manager claims that name first, so every client can start. If a game was already open, Orbit Manager releases that game's claim.
+- **Launching.** Orbit Manager trades the login cookie for a one-time ticket from Roblox and starts `RobloxPlayerBeta.exe` with it. It finds the client in the official Roblox, Bloxstrap, Fishstrap and Voidstrap folders. If the client is out of date, it launches through your bootstrapper so it updates first.
+- **The grid.** In Overlay mode each game window loses its border and is pinned exactly over its tile. Orbit Manager keeps it there as you move, resize, snap or maximize the window.
 
 ## Notes
 - Each game uses about 1–2 GB of RAM. Lower the graphics in-game if you run a lot of them.
@@ -78,12 +80,12 @@ Orbit needs the Microsoft Edge WebView2 Runtime for signing in. It's built into 
 You need Windows. Nothing else: the build uses the C# compiler that comes with Windows (.NET Framework 4.x).
 
 ```powershell
-git clone https://github.com/temporaryusername00/orbit.git
-cd orbit
+git clone https://github.com/temporaryusername00/orbit-manager.git
+cd orbit-manager
 .\build.ps1
 ```
 
-The app is built to `bin\Orbit.exe`, with the WebView2 DLLs next to it. The app icon (`src\app.ico`) is drawn in code by `src\Brand.cs` and is regenerated when that file changes.
+The app is built to `bin\OrbitManager.exe`, with the WebView2 DLLs next to it. The app icon (`src\app.ico`) is drawn in code by `src\Brand.cs` and is regenerated when that file changes.
 
 ## Contact
 

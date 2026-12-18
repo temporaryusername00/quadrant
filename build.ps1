@@ -1,4 +1,4 @@
-# Builds bin\Orbit.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
+# Builds bin\OrbitManager.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
 # No SDK or Visual Studio needed. The WebView2 DLLs in lib\ (Microsoft, from NuGet) are copied next to the exe.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -7,7 +7,7 @@ $csc = Join-Path $fw 'csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc (.NET Framework 4.x required)" }
 $bin = Join-Path $root 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
-$out = Join-Path $bin 'Orbit.exe'
+$out = Join-Path $bin 'OrbitManager.exe'
 $lib = Join-Path $root 'lib'
 
 # App icon: drawn by src\Brand.cs. Regenerated whenever the artwork code changes.
