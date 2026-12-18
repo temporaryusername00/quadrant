@@ -42,7 +42,7 @@ namespace MultiRobloxGrid
             accounts = AccountStore.LoadAccounts();
             settings = AccountStore.LoadSettings();
 
-            Text = "Orbit";
+            Text = Brand.Name;
             StartPosition = FormStartPosition.CenterScreen;
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Min(Ui.S(1440), wa.Width - 40), Math.Min(Ui.S(880), wa.Height - 40));
@@ -88,23 +88,25 @@ namespace MultiRobloxGrid
         {
             var rail = new Panel { Dock = DockStyle.Left, Width = Ui.S(290), BackColor = Ui.Bg };
 
-            // brand block (planet + ORBIT) above the "Accounts" section heading
-            var head = new Panel { Dock = DockStyle.Top, Height = Ui.S(112), BackColor = Ui.Bg };
+            // brand block: the logo + ORBIT / MANAGER lockup spans the rail edge to edge (same margins as
+            // the divider under it), above the "Accounts" section heading
+            float logoW = rail.Width - Ui.S(18) * 2;
+            float logoH = Brand.LockupHeightForWidth(logoW);
+            int logoTop = Ui.S(22);
+            int divider = logoTop + (int)Math.Ceiling(logoH) + Ui.S(22);
+            var head = new Panel { Dock = DockStyle.Top, Height = divider + Ui.S(52), BackColor = Ui.Bg };
             typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(head, true, null);
             head.Paint += (s, e) =>
             {
                 var g = e.Graphics;
                 Ui.Smooth(g);
-                Brand.DrawGlow(g, new PointF(Ui.S(34), Ui.S(30)), Ui.S(70), Color.FromArgb(40, Ui.Accent));
-                Brand.DrawStars(g, new Rectangle(0, 0, head.Width, Ui.S(56)), 7, 0.9f, Ui.Sf(1));
-                Brand.DrawPlanet(g, new RectangleF(Ui.S(16), Ui.S(12), Ui.S(34), Ui.S(34)));
-                using (var wf = Brand.WordmarkFont(Ui.Sf(17)))
-                    Brand.DrawTracked(g, "ORBIT", wf, Ui.Text, Ui.S(58), Ui.S(18), Ui.Sf(6.5f));
-                using (var p = new Pen(Ui.Line)) g.DrawLine(p, Ui.S(16), Ui.S(60), head.Width - Ui.S(16), Ui.S(60));
+                float w = Brand.LockupWidth(g, logoH);
+                Brand.DrawLockup(g, (head.Width - w) / 2f, logoTop, logoH, Ui.Text, Ui.AccentHi);
+                using (var p = new Pen(Ui.Line)) g.DrawLine(p, Ui.S(16), divider, head.Width - Ui.S(16), divider);
             };
-            var title = new Label { Text = "Accounts", Font = Ui.BodyBold, ForeColor = Ui.Muted, AutoSize = true, Location = new Point(Ui.S(18), Ui.S(80)), BackColor = Ui.Bg };
+            var title = new Label { Text = "Accounts", Font = Ui.BodyBold, ForeColor = Ui.Muted, AutoSize = true, Location = new Point(Ui.S(18), divider + Ui.S(20)), BackColor = Ui.Bg };
             var add = new FlatButton("Add", ButtonKind.Secondary) { Glyph = Ui.GAdd, Size = new Size(Ui.S(74), Ui.S(30)) };
-            head.Resize += delegate { add.Location = new Point(head.Width - add.Width - Ui.S(14), Ui.S(73)); head.Invalidate(); };
+            head.Resize += delegate { add.Location = new Point(head.Width - add.Width - Ui.S(14), divider + Ui.S(13)); head.Invalidate(); };
             add.Click += delegate { AddAccount(); };
             tips.SetToolTip(add, "Sign in with another Roblox account");
             head.Controls.AddRange(new Control[] { title, add });
@@ -284,7 +286,7 @@ namespace MultiRobloxGrid
             ArmSingleton(false);
             ActiveControl = list;
             if (Environment.GetEnvironmentVariable("MRG_TEST_COLD") != "1") WarmUpSignIn(1500);
-            CheckLogins();
+            if (Environment.GetEnvironmentVariable("MRG_TEST_NOCHECK") != "1") CheckLogins();
             if (accounts.Count == 0) SetStatus("Start by adding an account on the left.");
 
             // If the app was killed last time, its Roblox windows are still borderless. Take them back.

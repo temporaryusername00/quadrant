@@ -28,7 +28,8 @@ namespace MultiRobloxGrid
         readonly FlatButton backBtn = new FlatButton("Back", ButtonKind.Ghost);
         readonly FlatButton useCookie = new FlatButton("Use a cookie", ButtonKind.Ghost);
         Panel bar;
-        readonly Panel loading = new Panel();
+        readonly LoadingView loading = new LoadingView();
+        readonly LoadingView cookieLoading = new LoadingView { Dock = DockStyle.Fill, Visible = false };
         readonly TextField cookieBox = new TextField("_|WARNING:-DO-NOT-SHARE-THIS...");
         readonly Label cookieStatus = new Label();
         readonly FlatButton cookieBtn = new FlatButton("Add account", ButtonKind.Primary);
@@ -93,18 +94,7 @@ namespace MultiRobloxGrid
 
             // shown over the browser until the trimmed page is ready, so the full site never flashes
             loading.Dock = DockStyle.Fill;
-            loading.BackColor = Ui.Bg;
-            loading.Paint += (s, e) =>
-            {
-                var g = e.Graphics;
-                Ui.Smooth(g);
-                var r = loading.ClientRectangle;
-                int ps = Ui.S(72), top = r.Height / 2 - ps / 2 - Ui.S(24);
-                Brand.DrawStars(g, r, 99, 0.8f, Ui.Sf(1));
-                Brand.DrawPlanet(g, new RectangleF((r.Width - ps) / 2f, top, ps, ps), true);
-                Ui.DrawText(g, finishing ? "Adding your account..." : "Opening Roblox sign-in...", Ui.Body, Ui.Muted,
-                    new Rectangle(0, top + ps + Ui.S(14), r.Width, Ui.S(24)), TextFormatFlags.HorizontalCenter);
-            };
+            loading.SetText("Opening Roblox sign-in", "Getting the secure Roblox page ready");
 
             web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Ui.Bg };
             var host = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg };
@@ -148,6 +138,8 @@ namespace MultiRobloxGrid
             back.Bounds = new Rectangle(x - Ui.S(8), Ui.S(CookieSize.Height) - Ui.S(52), Ui.S(190), Ui.S(32));
             back.Click += delegate { ShowPage(webPage); };
             cookiePage.Controls.Add(back);
+            cookieLoading.SetText("Adding your account", "Checking the cookie with Roblox");
+            cookiePage.Controls.Add(cookieLoading);
         }
 
         void ShowPage(Panel p)
@@ -422,9 +414,9 @@ namespace MultiRobloxGrid
         {
             finishing = true;
             poll.Stop();
+            loading.SetText("Adding your account", "Checking your sign-in with Roblox");
             loading.Visible = true;          // hide the Roblox home page it redirects to
             loading.BringToFront();
-            loading.Invalidate();
             SetWebStatus("Signed in. Checking the account...", false);
             try
             {
@@ -438,6 +430,7 @@ namespace MultiRobloxGrid
                 finishing = false;
                 if (web.CoreWebView2 != null) web.CoreWebView2.Navigate("https://www.roblox.com/login");
                 loading.Visible = false;
+                loading.SetText("Opening Roblox sign-in", "Getting the secure Roblox page ready");
                 SetWebStatus(ex.Message, true);
             }
         }
@@ -456,6 +449,8 @@ namespace MultiRobloxGrid
             cookieBtn.Enabled = false;
             cookieStatus.ForeColor = Ui.Muted;
             cookieStatus.Text = "Checking...";
+            cookieLoading.Visible = true;
+            cookieLoading.BringToFront();
             try
             {
                 RobloxUser u = await Task.Run(() => RobloxApi.GetAuthenticatedUser(c));
@@ -464,6 +459,7 @@ namespace MultiRobloxGrid
             }
             catch (Exception ex)
             {
+                cookieLoading.Visible = false;
                 cookieStatus.ForeColor = Ui.Red;
                 cookieStatus.Text = ex.Message;
                 cookieBtn.Enabled = true;

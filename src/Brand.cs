@@ -9,8 +9,8 @@ using System.IO;
 namespace MultiRobloxGrid
 {
     /// <summary>
-    /// Orbit brand art, drawn in code so it is sharp at every size and DPI:
-    /// the ringed planet logo, the spaced-out ORBIT wordmark, starfields and purple glows.
+    /// Orbit Manager brand art, drawn in code so it is sharp at every size and DPI:
+    /// the ringed-planet mark and app tile, the ORBIT / MANAGER wordmark, starfields and soft glows.
     /// Self-contained (no other app types) so build.ps1 can also use it to write the .ico file.
     /// </summary>
     public static class Brand
@@ -20,60 +20,139 @@ namespace MultiRobloxGrid
         public static readonly Color VioletDeep = Color.FromArgb(70, 42, 168);
         public static readonly Color Space = Color.FromArgb(11, 9, 22);
 
-        const float Tilt = -24f;
+        public static readonly Color Ink = Color.FromArgb(244, 242, 255);   // the near-white of the mark
 
-        /// <summary>The planet with its tilted ring, fitted into r. bold = thicker ring for tiny sizes.</summary>
-        public static void DrawPlanet(Graphics g, RectangleF r, bool glow = false, bool bold = false, int alpha = 255)
+        const float Tilt = -21f;
+
+        /// <summary>
+        /// The Orbit Manager mark: a flat planet, a tilted ring and a small moon riding on the ring.
+        /// Where the ring passes in front of the planet (and around the moon) it cuts a real gap, so the
+        /// mark reads cleanly on any background, the icon tile included. No gradients, no glow.
+        /// weight > 1 thickens everything for tiny sizes.
+        /// </summary>
+        public static void DrawMark(Graphics g, RectangleF r, Color planet, Color ring, float weight = 1f, bool moon = true)
         {
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float s = Math.Min(r.Width, r.Height);
             float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
-            float pr = s * (bold ? 0.33f : 0.29f);              // planet radius
-            float rw = s * 0.97f, rh = s * (bold ? 0.40f : 0.34f); // ring ellipse
-            float pen = Math.Max(1.1f, s * (bold ? 0.10f : 0.062f));
-            var ring = new RectangleF(-rw / 2f, -rh / 2f, rw, rh);
+            float pr = s * 0.29f * (weight > 1 ? 1.05f : 1f);
+            float a = s * 0.49f, b = s * (weight > 1 ? 0.15f : 0.128f);
+            float t = Math.Max(1f, s * 0.068f * weight);
+            float gap = Math.Max(0.8f, s * 0.042f * Math.Min(weight, 1.25f));
+            a -= t / 2f; // keep the stroke inside r
 
-            if (glow) DrawGlow(g, new PointF(cx, cy), s * 0.62f, Color.FromArgb(alpha * 70 / 255, Violet));
-
-            // back half of the ring, dimmer: the planet hides its middle
-            var st = g.Save();
-            g.TranslateTransform(cx, cy);
-            g.RotateTransform(Tilt);
-            using (var p = new Pen(Color.FromArgb(alpha * 150 / 255, 120, 96, 220), pen * 0.55f))
-                g.DrawArc(p, ring, 180, 180);
-            g.Restore(st);
-
-            // the planet: lit from the top left, deep violet underneath
-            var pRect = new RectangleF(cx - pr, cy - pr, pr * 2, pr * 2);
-            using (var path = new GraphicsPath())
+            using (var m = new Matrix())
+            using (var back = new GraphicsPath())
+            using (var front = new GraphicsPath())
+            using (var planetCut = new GraphicsPath())
+            using (var frontCut = new GraphicsPath())
+            using (var ringPen = new Pen(ring, t))
+            using (var pb = new SolidBrush(planet))
+            using (var rb = new SolidBrush(ring))
             {
-                path.AddEllipse(pRect);
-                using (var b = new PathGradientBrush(path))
+                m.Translate(cx, cy);
+                m.Rotate(Tilt);
+                var e = new RectangleF(-a, -b, a * 2, b * 2);
+                back.AddArc(e, 176, 188);   // overlaps the front a little so the joins never show a seam
+                front.AddArc(e, 0, 180);
+                back.Transform(m);
+                front.Transform(m);
+
+                // back of the ring: hidden behind the planet, with a gap around it
+                planetCut.AddEllipse(cx - pr - gap, cy - pr - gap, (pr + gap) * 2, (pr + gap) * 2);
+                var st = g.Save();
+                g.SetClip(planetCut, CombineMode.Exclude);
+                g.DrawPath(ringPen, back);
+                g.Restore(st);
+
+                // the planet, cut where the front of the ring crosses it
+                frontCut.AddPath(front, false);
+                using (var widen = new Pen(Color.Black, t + gap * 2)) frontCut.Widen(widen);
+                st = g.Save();
+                g.SetClip(frontCut, CombineMode.Exclude);
+                g.FillEllipse(pb, cx - pr, cy - pr, pr * 2, pr * 2);
+                g.Restore(st);
+
+                // the moon sits on the front of the ring, lower right; the ring breaks around it
+                PointF mc = PointF.Empty;
+                float mr = s * 0.072f * Math.Max(1f, weight * 0.9f);
+                if (moon)
                 {
-                    b.CenterPoint = new PointF(cx - pr * 0.38f, cy - pr * 0.42f);
-                    b.CenterColor = Color.FromArgb(alpha, 186, 166, 255);
-                    b.SurroundColors = new[] { Color.FromArgb(alpha, 46, 26, 120) };
-                    b.FocusScales = new PointF(0.05f, 0.05f);
-                    g.FillPath(b, path);
+                    double th = 38 * Math.PI / 180;
+                    var pts = new[] { new PointF((float)(a * Math.Cos(th)), (float)(b * Math.Sin(th))) };
+                    m.TransformPoints(pts);
+                    mc = pts[0];
                 }
-                using (var rim = new Pen(Color.FromArgb(alpha * 110 / 255, 200, 184, 255), Math.Max(0.8f, s * 0.012f)))
-                    g.DrawEllipse(rim, pRect);
+                st = g.Save();
+                if (moon)
+                    using (var mp = new GraphicsPath())
+                    {
+                        mp.AddEllipse(mc.X - mr - gap, mc.Y - mr - gap, (mr + gap) * 2, (mr + gap) * 2);
+                        g.SetClip(mp, CombineMode.Exclude);
+                    }
+                g.DrawPath(ringPen, front);
+                g.Restore(st);
+                if (moon) g.FillEllipse(rb, mc.X - mr, mc.Y - mr, mr * 2, mr * 2);
             }
-
-            // front half of the ring: the bright swoosh in front of the planet
-            st = g.Save();
-            g.TranslateTransform(cx, cy);
-            g.RotateTransform(Tilt);
-            using (var lg = new LinearGradientBrush(new RectangleF(ring.X - 1, ring.Y, ring.Width + 2, ring.Height),
-                       Color.FromArgb(alpha, VioletHi), Color.FromArgb(alpha, Violet), LinearGradientMode.Horizontal))
-            {
-                lg.SetBlendTriangularShape(0.5f, 1f);
-                using (var p = new Pen(lg, pen) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawArc(p, ring, 4, 172);
-            }
-            g.Restore(st);
             g.SmoothingMode = oldSmooth;
+        }
+
+        /// <summary>The app tile: a rounded violet square with the mark knocked out in white.</summary>
+        public static void DrawTile(Graphics g, RectangleF r, float weight = 1f)
+        {
+            var oldSmooth = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float s = Math.Min(r.Width, r.Height);
+            var box = new RectangleF(r.X + (r.Width - s) / 2f, r.Y + (r.Height - s) / 2f, s, s);
+            using (var path = RoundedSquare(box, s * 0.25f))
+            {
+                using (var lg = new LinearGradientBrush(new RectangleF(box.X, box.Y - 1, box.Width, box.Height + 2),
+                           Color.FromArgb(138, 106, 255), Color.FromArgb(92, 58, 222), LinearGradientMode.Vertical))
+                    g.FillPath(lg, path);
+                if (s >= 28)
+                {
+                    // a hairline of light along the top edge: the tile reads as an object, not a sticker
+                    using (var fade = new LinearGradientBrush(new RectangleF(box.X, box.Y - 1, box.Width, box.Height * 0.4f),
+                               Color.FromArgb(90, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    {
+                        fade.WrapMode = WrapMode.TileFlipY;
+                        var st = g.Save();
+                        g.SetClip(new RectangleF(box.X - 1, box.Y - 1, box.Width + 2, box.Height * 0.4f));
+                        using (var p = new Pen(fade, Math.Max(1f, s / 64f)))
+                        using (var inner = RoundedSquare(RectangleF.Inflate(box, -s / 128f, -s / 128f), s * 0.25f))
+                            g.DrawPath(p, inner);
+                        g.Restore(st);
+                    }
+                }
+            }
+            float ms = s * (s <= 20 ? 0.80f : 0.70f);
+            DrawMark(g, new RectangleF(box.X + (s - ms) / 2f, box.Y + (s - ms) / 2f, ms, ms), Ink, Ink, weight, s >= 20);
+            g.SmoothingMode = oldSmooth;
+        }
+
+        static GraphicsPath RoundedSquare(RectangleF b, float rad)
+        {
+            // a squircle-ish rounded rectangle: bezier corners look softer than circular arcs
+            var p = new GraphicsPath();
+            float k = rad * 0.9f;
+            p.StartFigure();
+            p.AddLine(b.Left + rad, b.Top, b.Right - rad, b.Top);
+            p.AddBezier(b.Right - rad, b.Top, b.Right - rad + k, b.Top, b.Right, b.Top + rad - k, b.Right, b.Top + rad);
+            p.AddLine(b.Right, b.Top + rad, b.Right, b.Bottom - rad);
+            p.AddBezier(b.Right, b.Bottom - rad, b.Right, b.Bottom - rad + k, b.Right - rad + k, b.Bottom, b.Right - rad, b.Bottom);
+            p.AddLine(b.Right - rad, b.Bottom, b.Left + rad, b.Bottom);
+            p.AddBezier(b.Left + rad, b.Bottom, b.Left + rad - k, b.Bottom, b.Left, b.Bottom - rad + k, b.Left, b.Bottom - rad);
+            p.AddLine(b.Left, b.Bottom - rad, b.Left, b.Top + rad);
+            p.AddBezier(b.Left, b.Top + rad, b.Left, b.Top + rad - k, b.Left + rad - k, b.Top, b.Left + rad, b.Top);
+            p.CloseFigure();
+            return p;
+        }
+
+        /// <summary>The mark in brand colors for dark backgrounds (violet planet, near-white ring and moon).</summary>
+        public static void DrawPlanet(Graphics g, RectangleF r, bool glow = false, bool bold = false, int alpha = 255)
+        {
+            DrawMark(g, r, Color.FromArgb(alpha, 140, 110, 255), Color.FromArgb(alpha, Ink), bold ? 1.4f : 1f);
         }
 
         static readonly Dictionary<int, Bitmap> glowCache = new Dictionary<int, Bitmap>();
@@ -153,18 +232,60 @@ namespace MultiRobloxGrid
             }
         }
 
+        public const string Name = "Orbit Manager";
+
         static string wordFamily;
-        /// <summary>A clean geometric face for the wide-tracked wordmark.</summary>
+        static FontStyle wordStyle;
+        /// <summary>
+        /// The wordmark face: Bahnschrift Bold, a squared-off DIN-style grotesk (blocky, thick, very legible),
+        /// falling back to Segoe UI Black.
+        /// </summary>
         public static Font WordmarkFont(float size)
         {
             if (wordFamily == null)
             {
-                wordFamily = "Segoe UI";
-                foreach (string name in new[] { "Bahnschrift SemiLight", "Bahnschrift", "Segoe UI Semilight" })
-                    using (var f = new Font(name, 10f))
-                        if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) { wordFamily = name; break; }
+                wordFamily = "Segoe UI Black"; wordStyle = FontStyle.Regular;
+                using (var f = new Font("Bahnschrift", 10f, FontStyle.Bold))
+                    if (string.Equals(f.Name, "Bahnschrift", StringComparison.OrdinalIgnoreCase)) { wordFamily = "Bahnschrift"; wordStyle = FontStyle.Bold; }
             }
-            return new Font(wordFamily, size, FontStyle.Regular, GraphicsUnit.Pixel);
+            return new Font(wordFamily, size, wordStyle, GraphicsUnit.Pixel);
+        }
+
+        /// <summary>
+        /// The full logo: app tile, then ORBIT in heavy capitals with MANAGER spaced out underneath to the
+        /// exact same width. h = tile height in px. Returns the total width drawn.
+        /// </summary>
+        /// <summary>Width of the lockup drawn at tile height h.</summary>
+        public static float LockupWidth(Graphics g, float h)
+        {
+            using (var big = WordmarkFont(h * 0.56f))
+                return h * 1.34f + MeasureTracked(g, "ORBIT", big, h * 0.035f);
+        }
+
+        /// <summary>The tile height at which the lockup is exactly w wide.</summary>
+        public static float LockupHeightForWidth(float w)
+        {
+            using (var bmp = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(bmp))
+                return w / (LockupWidth(g, 100f) / 100f);
+        }
+
+        public static float DrawLockup(Graphics g, float x, float y, float h, Color word, Color sub)
+        {
+            DrawTile(g, new RectangleF(x, y, h, h));
+            float tx = x + h * 0.34f + h;
+            using (var big = WordmarkFont(h * 0.56f))
+            using (var small = WordmarkFont(h * 0.25f))
+            {
+                float bigTrack = h * 0.035f;
+                float wBig = MeasureTracked(g, "ORBIT", big, bigTrack);
+                float wSmallBare = MeasureTracked(g, "MANAGER", small, 0);
+                float smallTrack = Math.Max(0, (wBig - wSmallBare) / 6f);
+                // optical alignment: cap tops line up with the tile's top, MANAGER's baseline with its bottom
+                DrawTracked(g, "ORBIT", big, word, tx, y - h * 0.075f, bigTrack);
+                DrawTracked(g, "MANAGER", small, sub, tx + h * 0.01f, y + h * 0.62f, smallTrack);
+                return tx + wBig - x;
+            }
         }
 
         /// <summary>Draws text with wide letter spacing (the ORBIT look). Returns the width used.</summary>
@@ -207,8 +328,8 @@ namespace MultiRobloxGrid
             {
                 g.Clear(Color.Transparent);
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                float m = size <= 24 ? 0 : size * 0.02f;
-                DrawPlanet(g, new RectangleF(m, m, size - 2 * m, size - 2 * m), false, size <= 32);
+                float m = size <= 24 ? 0 : size * 0.04f; // Windows icons sit on a small margin
+                DrawTile(g, new RectangleF(m, m, size - 2 * m, size - 2 * m), size <= 20 ? 1.6f : size <= 32 ? 1.3f : 1f);
             }
             return bmp;
         }

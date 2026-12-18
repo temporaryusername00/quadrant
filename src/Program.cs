@@ -10,7 +10,7 @@ namespace MultiRobloxGrid
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
 
-        /// <summary>Orbit is already open: show that window instead of a second copy.</summary>
+        /// <summary>Orbit Manager is already open: show that window instead of a second copy.</summary>
         static void FocusRunningCopy()
         {
             var me = System.Diagnostics.Process.GetCurrentProcess();
@@ -21,7 +21,7 @@ namespace MultiRobloxGrid
                 SetForegroundWindow(p.MainWindowHandle);
                 return;
             }
-            MessageBox.Show("Orbit is already open.", "Orbit");
+            MessageBox.Show(Brand.Name + " is already open.", Brand.Name);
         }
 
         [STAThread]

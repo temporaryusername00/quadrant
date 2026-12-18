@@ -209,7 +209,7 @@ namespace MultiRobloxGrid
             var g = e.Graphics;
             Ui.Smooth(g);
             var r = ClientRectangle;
-            int ps = Math.Max(Ui.S(90), Math.Min(Ui.S(230), r.Height / 3));
+            int ps = Math.Max(Ui.S(80), Math.Min(Ui.S(150), r.Height / 4));
             int top = r.Height / 2 - (ps + Ui.S(96)) / 2;
             Brand.DrawPlanet(g, new RectangleF((r.Width - ps) / 2f, top, ps, ps), true);
             int ty = top + ps + Ui.S(18);
