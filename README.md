@@ -17,6 +17,7 @@ Orbit Manager lets you start as many Roblox games as you have accounts, then sho
 - **One click to focus.** Make any game fill the window, then jump back to the grid. Hotkeys switch between games.
 - **Same server for everyone.** Paste a game link and a server ID, and every account joins the same server. Private server links work too.
 - **Logins checked for you.** Saved logins are checked when the app opens. Expired ones are marked, and double-clicking one signs it in again.
+- **Your colors.** Click the palette button in the top bar and pick a color circle (violet, blue, mint, rose, orange, graphite), or the color wheel for any color you like. Turn on **Matte finish** for flat colors with no gradients or glow.
 - **Never leaves games stuck.** If Orbit Manager crashes or is force-closed, the games keep running and go back into the grid the next time you open it.
 
 | Main window | Signing in | Nothing running yet |
