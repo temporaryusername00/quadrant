@@ -1,13 +1,11 @@
-# Builds bin\OrbitManager.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
-# No SDK or Visual Studio needed. The WebView2 DLLs in lib\ (Microsoft, from NuGet) are copied next to the exe.
+# Builds OrbitManager.exe (right here, next to this script) with the C# compiler that ships with
+# Windows (.NET Framework 4.x). No SDK or Visual Studio needed. The app loads Microsoft's WebView2 DLLs from lib\.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $csc = Join-Path $fw 'csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc (.NET Framework 4.x required)" }
-$bin = Join-Path $root 'bin'
-New-Item -ItemType Directory -Force $bin | Out-Null
-$out = Join-Path $bin 'OrbitManager.exe'
+$out = Join-Path $root 'OrbitManager.exe'
 $lib = Join-Path $root 'lib'
 
 # App icon: drawn by src\Brand.cs. Regenerated whenever the artwork code changes.
@@ -26,5 +24,4 @@ $src = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object FullN
     "/r:$lib\Microsoft.Web.WebView2.Core.dll" "/r:$lib\Microsoft.Web.WebView2.WinForms.dll" `
     /win32manifest:"$root\src\app.manifest" /win32icon:"$ico" "/resource:$ico,Orbit.app.ico" $src
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-Copy-Item "$lib\Microsoft.Web.WebView2.Core.dll", "$lib\Microsoft.Web.WebView2.WinForms.dll", "$lib\WebView2Loader.dll" $bin -Force
 Write-Host "Built $out"

@@ -15,6 +15,7 @@ Orbit Manager lets you start as many Roblox games as you have accounts, then sho
 - **Many games, one window.** Multi Instance is built in. Games are laid out in a grid that rearranges itself to fit the window: side by side when it's wide, stacked when it's tall.
 - **Real Roblox sign-in.** Add an account on Roblox's own login page, trimmed down to just the login. Captcha, 2-step codes and Quick Sign-in all work. Orbit Manager never sees your password.
 - **One click to focus.** Make any game fill the window, then jump back to the grid. Hotkeys switch between games.
+- **True fullscreen.** Fill the whole monitor with the grid or with a single game, and switch games from a small bar at the top.
 - **Same server for everyone.** Paste a game link and a server ID, and every account joins the same server. Private server links work too.
 - **Logins checked for you.** Saved logins are checked when the app opens. Expired ones are marked, and double-clicking one signs it in again.
 - **Your colors.** Click the palette button in the top bar and pick a color circle (violet, blue, mint, rose, orange, graphite), or the color wheel for any color you like. Turn on **Matte finish** for flat colors with no gradients or glow.
@@ -25,11 +26,11 @@ Orbit Manager lets you start as many Roblox games as you have accounts, then sho
 | ![Main window](docs/main.png) | ![Signing in](docs/sign-in.png) | ![Empty](docs/empty.png) |
 
 ## Getting started
-1. Download **OrbitManager.zip** from the latest release and unzip it anywhere.
-2. Open **OrbitManager.exe**.
+1. Download **OrbitManager.zip** from the latest release and unzip it anywhere (right-click it, then **Extract All**).
+2. Open the folder and double-click **OrbitManager.exe**. Keep the `lib` folder next to it.
 3. Click **Add** and sign in to a Roblox account. Do this once for each account.
 4. Paste a game link or place ID into the bar at the top.
-5. Tick the accounts you want and press **Launch**. Games open one at a time and each gets its own tile.
+5. Tick the accounts you want and press **Launch**. Games open one at a time, about a minute apart (Roblox limits how fast accounts can sign in), and each gets its own tile.
 6. Click a tile to play that game.
 
 Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's built into Windows 11. On Windows 10 you may need to [install it](https://developer.microsoft.com/microsoft-edge/webview2/).
@@ -41,6 +42,7 @@ Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's bui
 | Make one game bigger | Click the expand icon on its tile, double-click the tile's top bar, or press **Ctrl+Alt+1–9** |
 | Switch between games | **Ctrl+Alt+→ / ←** |
 | Go back to the grid | **Ctrl+Alt+G** |
+| Go fullscreen, or leave it | **Ctrl+Alt+F**, or the screen icon at the top right. Move the mouse to the top middle of the screen for a bar with your games and Exit |
 | Launch a single account | Double-click it |
 | Sign in again, rename, or remove an account | Right-click it |
 | Rejoin, copy the game link, pop out, or close a game | Click **⋯** on its tile |
@@ -59,16 +61,19 @@ Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's bui
 
 ## Folders
 
+The download has just two things in it: `OrbitManager.exe` and `lib`. The rest is only here on GitHub.
+
 | Folder | What's in it |
 |---|---|
-| `OrbitManager.exe` | The app (in the release download) |
+| `OrbitManager.exe` | The app. Double-click it to start (in the release download) |
+| `lib/` | Microsoft's WebView2 files, which the app needs for the sign-in window |
 | `src/` | The app's source code (C#, WinForms) |
-| `lib/` | Microsoft's WebView2 SDK, used for the sign-in window |
 | `docs/` | Screenshots for this page |
+| `build.ps1` | Builds the app from source |
 | `%APPDATA%\MultiRobloxGrid\` | Your accounts (encrypted) and settings. Never in the repo |
 
 ## How it works
-- **Multi Instance.** Roblox allows one game at a time by claiming a named Windows object, `ROBLOX_singletonEvent`. Orbit Manager claims that name first, so every client can start. If a game was already open, Orbit Manager releases that game's claim.
+- **Multi Instance.** Roblox allows one game at a time by claiming a named Windows object, `ROBLOX_singletonEvent`. Orbit Manager claims that name first, so every client can start. If a game was already open before Orbit Manager, close it first. Orbit Manager never reaches into another program.
 - **Launching.** Orbit Manager trades the login cookie for a one-time ticket from Roblox and starts `RobloxPlayerBeta.exe` with it. It finds the client in the official Roblox, Bloxstrap, Fishstrap and Voidstrap folders. If the client is out of date, it launches through your bootstrapper so it updates first.
 - **The grid.** In Overlay mode each game window loses its border and is pinned exactly over its tile. Orbit Manager keeps it there as you move, resize, snap or maximize the window.
 
@@ -86,7 +91,7 @@ cd orbit-manager
 .\build.ps1
 ```
 
-The app is built to `bin\OrbitManager.exe`, with the WebView2 DLLs next to it. The app icon (`src\app.ico`) is drawn in code by `src\Brand.cs` and is regenerated when that file changes.
+This creates `OrbitManager.exe` in the same folder, ready to open. The app icon (`src\app.ico`) is drawn in code by `src\Brand.cs` and is regenerated when that file changes.
 
 ## Contact
 
