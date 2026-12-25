@@ -19,6 +19,7 @@ namespace MultiRobloxGrid
         public bool Failed;
         public bool Active;
         public bool Expanded;
+        public bool Immersive;          // fullscreen: the game covers the whole tile, no header
         public int Index;
 
         // original window state, restored on detach
@@ -80,6 +81,8 @@ namespace MultiRobloxGrid
 
         public void RefreshHeader()
         {
+            // in fullscreen only tiles without a running game keep a header (for its status and menu)
+            Header.Visible = !Immersive || !Alive;
             BtnRetry.Visible = Failed && Account != null && Target != null;
             PlaceRetry();
             BackColor = Active ? Ui.Accent : Ui.Line;
@@ -162,6 +165,27 @@ namespace MultiRobloxGrid
         public Tile FocusedTile;
         public string LayoutMode = "Auto";
         public bool Embedded;
+
+        bool immersive, frozen;
+        readonly Padding normalPadding = new Padding(Ui.S(12), Ui.S(4), Ui.S(12), Ui.S(12));
+
+        /// <summary>
+        /// Switches between the normal grid and fullscreen (no margins, no headers, hairline gaps). `change`
+        /// moves the form in several steps (border, size, hidden panels); the games aren't dragged along for
+        /// each one, they move once, straight to their final place.
+        /// </summary>
+        public void ChangeFrame(bool fullscreen, Action change)
+        {
+            frozen = true;
+            try
+            {
+                immersive = fullscreen;
+                Padding = fullscreen ? Padding.Empty : normalPadding;
+                change();
+            }
+            finally { frozen = false; }
+            Relayout();
+        }
         public event Action<Tile> TileMenuRequested;
         public event Action TilesChanged;
         public event Action<Tile> RetryRequested;
@@ -173,7 +197,7 @@ namespace MultiRobloxGrid
             BackColor = Ui.Bg;
             DoubleBuffered = true;
             ResizeRedraw = true;
-            Padding = new Padding(Ui.S(12), Ui.S(4), Ui.S(12), Ui.S(12));
+            Padding = normalPadding;
 
             timer.Interval = 250;
             timer.Tick += delegate { Sync(); };
@@ -292,7 +316,7 @@ namespace MultiRobloxGrid
         Size AutoShape(int n, Rectangle area, int gap)
         {
             if (n <= 1) return new Size(1, 1);
-            int header = Ui.S(32) + 2;
+            int header = immersive ? 2 : Ui.S(32) + 2;
             Size best = new Size(n, 1);
             double bestArea = -1;
             for (int cols = 1; cols <= n; cols++)
@@ -331,11 +355,15 @@ namespace MultiRobloxGrid
 
         public void Relayout()
         {
+            if (frozen) return;
             if (FocusedTile != null && !Tiles.Contains(FocusedTile)) FocusedTile = null;
+            bool single = immersive && (FocusedTile != null || Tiles.Count == 1);
             for (int i = 0; i < Tiles.Count; i++)
             {
                 Tiles[i].Index = i + 1;
                 Tiles[i].Expanded = Tiles[i] == FocusedTile;
+                Tiles[i].Immersive = immersive;
+                Tiles[i].Padding = new Padding(single ? 0 : 1); // one game alone: not even a border
                 Tiles[i].RefreshHeader();
             }
             Invalidate();
@@ -352,7 +380,7 @@ namespace MultiRobloxGrid
             else
             {
                 FocusedTile = null;
-                int gap = Ui.S(10);
+                int gap = immersive ? Ui.S(2) : Ui.S(10);
                 Size g = LayoutMode == "Auto" ? AutoShape(Tiles.Count, area, gap) : GridShape(Tiles.Count, LayoutMode);
                 int perPage = g.Width * g.Height;
                 for (int i = 0; i < Tiles.Count; i++)
@@ -495,7 +523,7 @@ namespace MultiRobloxGrid
         public void Sync()
         {
             Form form = FindForm();
-            if (form == null || !form.IsHandleCreated) return;
+            if (frozen || form == null || !form.IsHandleCreated) return;
             bool minimized = form.WindowState == FormWindowState.Minimized;
             IntPtr fg = Native.GetForegroundWindow();
             Tile activeNow = null;

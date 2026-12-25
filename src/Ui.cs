@@ -60,7 +60,7 @@ namespace MultiRobloxGrid
         // Segoe Fluent / MDL2 glyphs
         public const string GAdd = "\uE710", GMore = "\uE712", GSettings = "\uE713", GPlay = "\uE768",
             GExpand = "\uE740", GCollapse = "\uE73F", GClose = "\uE711", GGrid = "\uF0E2", GCheck = "\uE73E",
-            GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765", GTheme = "\uE790";
+            GScreen = "\uE7F4", GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765", GTheme = "\uE790";
 
         static bool HasFont(string name)
         {

@@ -19,7 +19,8 @@ namespace MultiRobloxGrid
         readonly FlatButton launchBtn = new FlatButton("Launch", ButtonKind.Primary) { Glyph = Ui.GPlay };
         readonly FlatButton layoutBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GGrid };
         readonly FlatButton settingsBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GSettings };
-        readonly FlatButton themeBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GTheme };
+        readonly FlatButton fullBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GScreen };
+        readonly FlatButton themeBtn =new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GTheme };
         readonly Label countLabel = new Label();
         Panel railFoot;
         readonly Panel statusBar = new Panel();
@@ -33,10 +34,10 @@ namespace MultiRobloxGrid
         readonly AutoResetEvent qSignal = new AutoResetEvent(false);
         readonly CancellationTokenSource cts = new CancellationTokenSource();
 
-        const int HK_GRID = 100, HK_NEXT = 101, HK_PREV = 102, HK_TILE = 110;
+        const int HK_GRID = 100, HK_NEXT = 101, HK_PREV = 102, HK_FULL = 103, HK_TILE = 110;
 
         static readonly string[] Layouts = { "Auto", "1 x 1", "2 x 1", "2 x 2", "3 x 2", "3 x 3", "4 x 3", "4 x 4" };
-        static readonly int[] Delays = { 0, 3, 5, 10, 20 };
+        static readonly int[] Delays = { 0, 90, 120 }; // 0 = as soon as Roblox allows it
 
         public MainForm()
         {
@@ -57,16 +58,26 @@ namespace MultiRobloxGrid
             grid.Embedded = settings.Embedded;
             grid.TileMenuRequested += ShowTileMenu;
             grid.RetryRequested += t => Enqueue(t);
-            grid.TilesChanged += delegate { list.Invalidate(); };
+            grid.TilesChanged += delegate
+            {
+                list.Invalidate();
+                if (fullBar == null) return;
+                if (grid.Tiles.Count == 0) UI(() => { if (grid.Tiles.Count == 0) SetFullscreen(false); }); // last game closed
+                else fullBar.Rebuild();
+            };
 
             var main = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg };
             main.Controls.Add(grid);
+            var top = BuildTopBar();
             main.Controls.Add(BuildStatusBar());
-            main.Controls.Add(BuildTopBar());
+            main.Controls.Add(top);
 
+            var railLine = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Ui.Line };
+            var rail = BuildRail();
             Controls.Add(main);
-            Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Ui.Line });
-            Controls.Add(BuildRail());
+            Controls.Add(railLine);
+            Controls.Add(rail);
+            chrome = new Control[] { statusBar, top, railLine, rail };
 
             new Thread(WorkerLoop) { IsBackground = true, Name = "launcher" }.Start();
 
@@ -155,16 +166,19 @@ namespace MultiRobloxGrid
             tips.SetToolTip(layoutBtn, "Grid layout");
             tips.SetToolTip(settingsBtn, "Settings and tools");
             tips.SetToolTip(themeBtn, "Theme");
+            tips.SetToolTip(fullBtn, "Fullscreen (Ctrl+Alt+F)");
+            fullBtn.Click += delegate { SetFullscreen(true); };
             layoutBtn.Click += delegate { ShowLayoutMenu(); };
             settingsBtn.Click += delegate { ShowSettingsMenu(); };
             themeBtn.Click += delegate { ShowThemeMenu(); };
-            foreach (var b in new[] { themeBtn, layoutBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
-            bar.Controls.AddRange(new Control[] { gameBox, serverBox, launchBtn, themeBtn, layoutBtn, settingsBtn });
+            foreach (var b in new[] { themeBtn, layoutBtn, fullBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
+            bar.Controls.AddRange(new Control[] { gameBox, serverBox, launchBtn, themeBtn, layoutBtn, fullBtn, settingsBtn });
             bar.Resize += delegate
             {
                 int pad = Ui.S(12), y = Ui.S(14), h = Ui.S(36), right = bar.Width - pad;
                 settingsBtn.Location = new Point(right - settingsBtn.Width, y);
-                layoutBtn.Location = new Point(settingsBtn.Left - Ui.S(4) - layoutBtn.Width, y);
+                fullBtn.Location = new Point(settingsBtn.Left - Ui.S(4) - fullBtn.Width, y);
+                layoutBtn.Location = new Point(fullBtn.Left -Ui.S(4) - layoutBtn.Width, y);
                 themeBtn.Location = new Point(layoutBtn.Left - Ui.S(4) - themeBtn.Width, y);
                 launchBtn.SetBounds(themeBtn.Left - Ui.S(14) - Ui.S(128), y, Ui.S(128), h);
                 int serverW = Ui.S(220);
@@ -189,7 +203,7 @@ namespace MultiRobloxGrid
                 bool on = SingletonBypass.Active;
                 using (var b = new SolidBrush(on ? Ui.Green : Ui.Red)) g.FillEllipse(b, x, (h - dot) / 2, dot, dot);
                 x += dot + Ui.S(8);
-                string lockText = on ? "Multi Instance Enabled" : "Multi Instance Disabled - open Settings > Enable Multi Instance";
+                string lockText = on ? "Multi Instance Enabled" : "Multi Instance Disabled: close the open Roblox game";
                 Ui.DrawText(g, lockText, Ui.Small, Ui.Muted, new Rectangle(x, 0, Ui.S(420), h), TextFormatFlags.VerticalCenter);
                 int running = grid.Tiles.Count(t => t.Alive);
                 string right = running == 0 ? "" : running == 1 ? "1 game running" : running + " games running";
@@ -244,13 +258,93 @@ namespace MultiRobloxGrid
 
         void SaveSettings()
         {
-            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            // in fullscreen, remember the window as it was before
+            var b = fullBar != null ? beforeFull : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            var state = fullBar != null ? stateBeforeFull : WindowState;
             if (b.Width > 0 && b.Height > 0)
-                settings.Window = b.X + "," + b.Y + "," + b.Width + "," + b.Height + "," + (WindowState == FormWindowState.Maximized ? "1" : "0");
+                settings.Window = b.X + "," + b.Y + "," + b.Width + "," + b.Height + "," + (state ==FormWindowState.Maximized ? "1" : "0");
             settings.LastPlace = gameBox.Text.Trim();
             settings.LastJob = serverBox.Text.Trim();
             settings.Selected = list.Checked.ToList();
             AccountStore.SaveSettings(settings);
+        }
+
+        // ================================================================== fullscreen
+
+        Control[] chrome;               // everything around the grid
+        FullscreenBar fullBar;          // not null = fullscreen is on
+        Rectangle beforeFull;
+        FormWindowState stateBeforeFull;
+
+        Rectangle FullscreenArea()
+        {
+            string test = Environment.GetEnvironmentVariable("MRG_TEST_SCREEN"); // test aid: a pretend monitor "x,y,w,h"
+            if (!string.IsNullOrEmpty(test))
+            {
+                int[] v = test.Split(',').Select(int.Parse).ToArray();
+                return new Rectangle(v[0], v[1], v[2], v[3]);
+            }
+            return Screen.FromHandle(Handle).Bounds;
+        }
+
+        /// <summary>
+        /// True fullscreen on the monitor the window is on. Shows the grid, or just one game if one is
+        /// expanded; the normal switching (Ctrl+Alt+1-9, arrows, G) keeps working.
+        /// </summary>
+        void SetFullscreen(bool on)
+        {
+            if (on == (fullBar != null)) return;
+            if (on && grid.Tiles.Count == 0) { SetStatus("Launch a game first, then go fullscreen."); return; }
+            IntPtr fg = Native.GetForegroundWindow();
+            var playing = grid.Tiles.FirstOrDefault(t => t.Alive && t.Hwnd == fg);
+
+            if (on)
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                beforeFull = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                stateBeforeFull = WindowState;
+                Rectangle area = FullscreenArea();
+                fullBar = new FullscreenBar(grid, () => SetFullscreen(false), InFront);
+                grid.ChangeFrame(true, () =>
+                {
+                    foreach (var c in chrome) c.Visible = false;
+                    WindowState = FormWindowState.Normal;
+                    FormBorderStyle = FormBorderStyle.None;
+                    Bounds = area;
+                });
+                Native.MarkFullscreen(Handle, true);
+                fullBar.Open(this, area);
+            }
+            else
+            {
+                var bar = fullBar;
+                fullBar = null;
+                bar.Close();
+                Native.MarkFullscreen(Handle, false);
+                grid.ChangeFrame(false, () =>
+                {
+                    FormBorderStyle = FormBorderStyle.Sizable;
+                    Bounds = beforeFull;
+                    WindowState = stateBeforeFull;
+                    foreach (var c in chrome) c.Visible = true;
+                });
+                Ui.StyleTitleBar(this);
+            }
+            if (playing != null) grid.Activate(playing); // keep the keyboard in the game
+        }
+
+        /// <summary>True while this app or one of its games is the window being used.</summary>
+        bool InFront()
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            return fg == Handle || grid.Tiles.Any(t => t.Hwnd != IntPtr.Zero && t.Hwnd == fg);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.F11) { SetFullscreen(fullBar == null); return true; }
+            if (keyData == Keys.Escape && fullBar != null) { SetFullscreen(false); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         // accounts whose saved login Roblox rejected at the startup check
@@ -281,6 +375,7 @@ namespace MultiRobloxGrid
             Native.RegisterHotKey(Handle, HK_GRID, m, (uint)Keys.G);
             Native.RegisterHotKey(Handle, HK_NEXT, m, (uint)Keys.Right);
             Native.RegisterHotKey(Handle, HK_PREV, m, (uint)Keys.Left);
+            Native.RegisterHotKey(Handle, HK_FULL, m, (uint)Keys.F);
             for (int i = 1; i <= 9; i++) Native.RegisterHotKey(Handle, HK_TILE + i, m, (uint)(Keys.D0 + i));
         }
 
@@ -352,6 +447,7 @@ namespace MultiRobloxGrid
             {
                 int id = m.WParam.ToInt32();
                 if (id == HK_GRID) { grid.Unfocus(); Native.ForceForeground(Handle); }
+                else if (id == HK_FULL) SetFullscreen(fullBar == null);
                 else if (id == HK_NEXT || id == HK_PREV) Cycle(id == HK_NEXT ? 1 : -1);
                 else if (id > HK_TILE && id <= HK_TILE + 9)
                 {
@@ -365,7 +461,11 @@ namespace MultiRobloxGrid
         // resolution / scaling / monitor layout changed
         void OnDisplayChanged(object sender, EventArgs e)
         {
-            UI(() => grid.Relayout());
+            UI(() =>
+            {
+                if (fullBar != null) { var area = FullscreenArea(); Bounds = area; fullBar.MoveTo(area); }
+                grid.Relayout();
+            });
         }
 
         void Cycle(int dir)
@@ -547,6 +647,7 @@ namespace MultiRobloxGrid
             catch (Exception ex) { SetStatus(ex.Message, true); gameBox.Box.Focus(); return; }
             SaveSettings();
             if (!SingletonBypass.Active) ArmSingleton(false);
+            if (!SingletonBypass.Active) return; // an outside game is open; the status bar says to close it
 
             int queued = 0, skipped = 0;
             foreach (var a in accs)
@@ -590,8 +691,16 @@ namespace MultiRobloxGrid
                 });
                 try
                 {
-                    int pid;
-                    IntPtr hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, cts.Token, out pid);
+                    int pid = 0;
+                    IntPtr hwnd = IntPtr.Zero;
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        WaitForSignInSlot(t, status);
+                        if (t.IsDisposed || cts.IsCancellationRequested) break;
+                        try { hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, cts.Token, out pid); break; }
+                        catch (Launcher.TooManySignInsException) { if (attempt >= 3) throw; } // wait a full gap, then go again
+                    }
+                    if (t.IsDisposed && hwnd == IntPtr.Zero) continue; // its tile was closed while waiting
                     if (hwnd == IntPtr.Zero)
                     {
                         if (!cts.IsCancellationRequested) fail("Roblox didn't open in time. Try Rejoin.");
@@ -605,12 +714,22 @@ namespace MultiRobloxGrid
                         statusBar.Invalidate();
                         SetStatus(t.Caption + " is in the game.");
                     });
-                    cts.Token.WaitHandle.WaitOne(settings.LaunchDelaySeconds * 1000);
                 }
                 catch (Exception ex)
                 {
                     fail(ex.Message);
                 }
+            }
+        }
+
+        /// <summary>Counts down on the tile until Roblox will accept another client sign-in.</summary>
+        void WaitForSignInSlot(Tile t, Action<string> status)
+        {
+            int left;
+            while (!t.IsDisposed && !cts.IsCancellationRequested && (left = Launcher.SecondsUntilNextSignIn(settings.LaunchDelaySeconds)) > 0)
+            {
+                status("Starting in " + left + "s. Roblox limits how fast accounts can sign in.");
+                cts.Token.WaitHandle.WaitOne(1000);
             }
         }
 
@@ -688,6 +807,8 @@ namespace MultiRobloxGrid
         {
             var m = Ui.Menu();
             Ui.Item(m.Items, grid.FocusedTile == t ? "Back to grid" : "Make bigger", () => grid.ToggleFocus(t));
+            if (fullBar != null) Ui.Item(m.Items, "Exit fullscreen", () => SetFullscreen(false));
+            else Ui.Item(m.Items, "Play fullscreen", () => { grid.FocusedTile = t; SetFullscreen(true); grid.Activate(t); });
             if (t.Account != null && t.Target != null)
                 Ui.Item(m.Items, "Rejoin", () =>
                 {
@@ -770,7 +891,7 @@ namespace MultiRobloxGrid
             foreach (int d in Delays)
             {
                 int sec = d;
-                Ui.Item(wait.DropDownItems, d == 0 ? "No wait" : d + " seconds", () => { settings.LaunchDelaySeconds = sec; SaveSettings(); }, settings.LaunchDelaySeconds == d);
+                Ui.Item(wait.DropDownItems, d == 0 ? "Automatic (about a minute)" : d + " seconds", () => { settings.LaunchDelaySeconds = sec; SaveSettings(); }, settings.LaunchDelaySeconds == d);
             }
             StyleDropDown(wait);
             m.Items.Add(new ToolStripSeparator());
@@ -811,6 +932,7 @@ namespace MultiRobloxGrid
                 new[] { "Ctrl + Alt + \u2192", "Next game" },
                 new[] { "Ctrl + Alt + \u2190", "Previous game" },
                 new[] { "Ctrl + Alt + G", "Back to the grid" },
+                new[] { "Ctrl + Alt + F", "Fullscreen on or off" },
             },
             "These work even while you're in a game. Double-click an account to launch just that one, or right-click it for more.");
         }

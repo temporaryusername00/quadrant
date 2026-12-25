@@ -498,7 +498,10 @@ namespace MultiRobloxGrid
         static Task<CoreWebView2Environment> SharedEnvironment()
         {
             if (sharedEnv == null || sharedEnv.IsFaulted)
+            {
+                CoreWebView2Environment.SetLoaderDllFolderPath(Program.LibDir);
                 sharedEnv = CoreWebView2Environment.CreateAsync(null, BrowserDir, new CoreWebView2EnvironmentOptions());
+            }
             return sharedEnv;
         }
 

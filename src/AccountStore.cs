@@ -41,7 +41,7 @@ namespace MultiRobloxGrid
         public string Theme { get; set; }
         public int ThemeColor { get; set; }
         public bool Matte { get; set; }
-        public Settings() { Layout = "Auto"; LaunchDelaySeconds = 3; Theme = "Violet"; }
+        public Settings() { Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet"; }
     }
 
     /// <summary>
@@ -97,7 +97,11 @@ namespace MultiRobloxGrid
             try
             {
                 if (File.Exists(SettingsPath))
-                    return Json.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new Settings();
+                {
+                    var s = Json.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new Settings();
+                    if (s.LaunchDelaySeconds < Launcher.MinSignInGapSeconds) s.LaunchDelaySeconds = 0; // older, too short choices
+                    return s;
+                }
             }
             catch { }
             return new Settings();

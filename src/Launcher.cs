@@ -49,6 +49,39 @@ namespace MultiRobloxGrid
     {
         static readonly Random Rng = new Random();
 
+        /// <summary>Roblox turned the client away with "429 Too Many Requests" (clients signing in too quickly).</summary>
+        public class TooManySignInsException : Exception
+        {
+            public TooManySignInsException() : base("Roblox is limiting sign-ins right now. Wait a minute, then try again.") { }
+        }
+
+        // Every client signs in with a one-time ticket, and Roblox only accepts about one of those per
+        // minute from the same connection. Measured: gaps up to 16 s are refused, 63 s and up work.
+        public const int MinSignInGapSeconds = 65;
+        static DateTime lastSignIn = DateTime.MinValue;
+
+        // test aid: a stand-in player exe (no real login, no real Roblox) and a shorter gap
+        static readonly string TestPlayer = Environment.GetEnvironmentVariable("MRG_TEST_PLAYER");
+        static readonly string ProcessName = string.IsNullOrEmpty(TestPlayer) ? "RobloxPlayerBeta" : Path.GetFileNameWithoutExtension(TestPlayer);
+
+        /// <summary>Seconds until Roblox should accept another client sign-in (0 = now).</summary>
+        public static int SecondsUntilNextSignIn(int wantedGap)
+        {
+            int gap = Math.Max(MinSignInGapSeconds, wantedGap);
+            string test = Environment.GetEnvironmentVariable("MRG_TEST_GAP");
+            if (!string.IsNullOrEmpty(TestPlayer) && !string.IsNullOrEmpty(test)) gap = int.Parse(test);
+
+            // clients started before this app was opened count too
+            DateTime last = lastSignIn;
+            foreach (var p in Process.GetProcessesByName(ProcessName))
+            {
+                try { var s = p.StartTime.ToUniversalTime(); if (s > last) last = s; } catch { }
+                p.Dispose();
+            }
+            if (last == DateTime.MinValue) return 0;
+            return Math.Max(0, (int)Math.Ceiling(gap - (DateTime.UtcNow - last).TotalSeconds));
+        }
+
         /// <summary>Finds the newest installed RobloxPlayerBeta.exe (official installer, Bloxstrap, Fishstrap...).</summary>
         public static string FindPlayerExe(out string versionFolder)
         {
@@ -117,7 +150,7 @@ namespace MultiRobloxGrid
         public static HashSet<uint> RobloxPids()
         {
             var set = new HashSet<uint>();
-            foreach (var p in Process.GetProcessesByName("RobloxPlayerBeta")) { set.Add((uint)p.Id); p.Dispose(); }
+            foreach (var p in Process.GetProcessesByName(ProcessName)) { set.Add((uint)p.Id); p.Dispose(); }
             return set;
         }
 
@@ -130,12 +163,15 @@ namespace MultiRobloxGrid
         {
             pid = 0;
             status("Signing in");
-            string ticket = RobloxApi.GetAuthTicket(acc.Cookie);
+            bool test = !string.IsNullOrEmpty(TestPlayer);
+            string ticket = test ? "test" : RobloxApi.GetAuthTicket(acc.Cookie);
             string uri = BuildProtocolUri(ticket, target);
 
             string ver;
-            string exe = FindPlayerExe(out ver);
+            string exe = test ? TestPlayer : FindPlayerExe(out ver);
             Process proc = null;
+            var before = RobloxPids(); // games that were already open are never mistaken for the new one
+            lastSignIn = DateTime.UtcNow;
             if (exe != null)
             {
                 status("Opening Roblox");
@@ -155,10 +191,29 @@ namespace MultiRobloxGrid
 
             status("Joining the game");
             DateTime deadline = DateTime.UtcNow.AddSeconds(120);
+            DateTime exitedAt = DateTime.MinValue;
             while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
             {
                 Thread.Sleep(500);
+                if (proc != null && !proc.HasExited)
+                {
+                    string error = ErrorDialogText(pid);
+                    if (error != null)
+                    {
+                        lastSignIn = DateTime.UtcNow; // the refused attempt counts toward the limit as well
+                        try { proc.Kill(); } catch { }
+                        if (Regex.IsMatch(error, @"\b429\b")) throw new TooManySignInsException();
+                        throw new Exception("Roblox said: " + error);
+                    }
+                }
+                else if (proc != null)
+                {
+                    // gone without ever showing a game (allow time in case it handed over to another process)
+                    if (exitedAt == DateTime.MinValue) exitedAt = DateTime.UtcNow;
+                    else if ((DateTime.UtcNow - exitedAt).TotalSeconds > 20) throw new Exception("Roblox closed before the game opened.");
+                }
                 var pids = RobloxPids();
+                pids.ExceptWith(before);
                 if (pids.Count == 0) continue;
                 var wins = Native.TopLevelWindowsOf(pids, "WINDOWSCLIENT");
                 IntPtr pick = IntPtr.Zero;
@@ -179,6 +234,17 @@ namespace MultiRobloxGrid
                 }
             }
             return IntPtr.Zero;
+        }
+
+        /// <summary>Text of the "Authentication Failed" style message box a client is showing, or null.</summary>
+        static string ErrorDialogText(int pid)
+        {
+            foreach (var h in Native.TopLevelWindowsOf(new HashSet<uint> { (uint)pid }, "#32770"))
+            {
+                string text = Regex.Replace(Native.DialogText(h), @"\s+", " ").Trim();
+                if (text.Length > 0) return text;
+            }
+            return null;
         }
     }
 }

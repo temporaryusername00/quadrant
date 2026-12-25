@@ -104,6 +104,51 @@ namespace MultiRobloxGrid
             return sb.ToString();
         }
 
+        [ComImport, Guid("602D4995-B13A-429b-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList2
+        {
+            void HrInit();
+            void AddTab(IntPtr h);
+            void DeleteTab(IntPtr h);
+            void ActivateTab(IntPtr h);
+            void SetActiveAlt(IntPtr h);
+            void MarkFullscreenWindow(IntPtr h, [MarshalAs(UnmanagedType.Bool)] bool on);
+        }
+
+        /// <summary>Tells Windows the window is fullscreen, so the taskbar stays out of the way.</summary>
+        public static void MarkFullscreen(IntPtr h, bool on)
+        {
+            try
+            {
+                var tb = (ITaskbarList2)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11d0-958A-006097C9A090")));
+                tb.HrInit();
+                tb.MarkFullscreenWindow(h, on);
+            }
+            catch (Exception) { }
+        }
+
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, StringBuilder l, uint flags, uint ms, out IntPtr result);
+
+        /// <summary>The message shown in a standard message box of any process (its label texts, not its buttons).</summary>
+        public static string DialogText(IntPtr dialog)
+        {
+            var all = new StringBuilder();
+            EnumChildWindows(dialog, delegate (IntPtr h, IntPtr l)
+            {
+                if (ClassOf(h) == "Static")
+                {
+                    var sb = new StringBuilder(1024);
+                    IntPtr res;
+                    SendMessageTimeout(h, 0x000D /* WM_GETTEXT */, (IntPtr)sb.Capacity, sb, 2 /* ABORTIFHUNG */, 500, out res);
+                    if (sb.Length > 0) all.Append(sb).Append(' ');
+                }
+                return true;
+            }, IntPtr.Zero);
+            return all.ToString();
+        }
+
         /// <summary>Visible top-level windows whose owning process id is in the set.</summary>
         public static List<IntPtr> TopLevelWindowsOf(HashSet<uint> pids, string requiredClass)
         {
