@@ -28,10 +28,11 @@ Orbit Manager lets you start as many Roblox games as you have accounts, then sho
 ## Getting started
 1. Download **OrbitManager.zip** from the latest release and unzip it anywhere (right-click it, then **Extract All**).
 2. Open the folder and double-click **OrbitManager.exe**. Keep the `lib` folder next to it.
-3. Click **Add** and sign in to a Roblox account. Do this once for each account.
-4. Paste a game link or place ID into the bar at the top.
-5. Tick the accounts you want and press **Launch**. Games open one at a time, about a minute apart (Roblox limits how fast accounts can sign in), and each gets its own tile.
-6. Click a tile to play that game.
+3. The first time, a short walkthrough shows you around. Press **Next**, or **Skip** to close it.
+4. Click **Add** and sign in to a Roblox account. Do this once for each account.
+5. Paste a game link or place ID into the bar at the top.
+6. Tick the accounts you want and press **Launch**. Games open one at a time, about a minute apart (Roblox limits how fast accounts can sign in), and each gets its own tile.
+7. Click a tile to play that game.
 
 Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's built into Windows 11. On Windows 10 you may need to [install it](https://developer.microsoft.com/microsoft-edge/webview2/).
 
@@ -46,6 +47,8 @@ Orbit Manager needs the Microsoft Edge WebView2 Runtime for signing in. It's bui
 | Launch a single account | Double-click it |
 | Sign in again, rename, or remove an account | Right-click it |
 | Rejoin, copy the game link, pop out, or close a game | Click **⋯** on its tile |
+| Start a game now, or restart one that's stuck | Click **⋯** on its tile, then **Force launch**. It skips the wait. If Roblox refuses, the normal wait and retry take over |
+| See the walkthrough again | The gear icon, then **Show walkthrough** (with no games open) |
 | Retry a game that failed to start | Click **Try again** on its tile |
 | Change the grid shape | The grid icon at the top right |
 | Window mode, wait between launches, and other tools | The gear icon at the top right |

@@ -17,6 +17,7 @@ namespace MultiRobloxGrid
         public string Caption;
         public string Status = "Waiting";
         public bool Failed;
+        public bool Force;              // start right away, without the wait (guarded by MainForm.qLock)
         public bool Active;
         public bool Expanded;
         public bool Immersive;          // fullscreen: the game covers the whole tile, no header

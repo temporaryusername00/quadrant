@@ -41,7 +41,9 @@ namespace MultiRobloxGrid
         public string Theme { get; set; }
         public int ThemeColor { get; set; }
         public bool Matte { get; set; }
-        public Settings() { Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet"; }
+        /// <summary>The first-launch walkthrough was finished or skipped (null = settings from before it existed).</summary>
+        public bool? TourSeen { get; set; }
+        public Settings() {Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet"; }
     }
 
     /// <summary>
@@ -100,11 +102,12 @@ namespace MultiRobloxGrid
                 {
                     var s = Json.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new Settings();
                     if (s.LaunchDelaySeconds < Launcher.MinSignInGapSeconds) s.LaunchDelaySeconds = 0; // older, too short choices
+                    if (s.TourSeen == null) s.TourSeen = true; // already used the app before the walkthrough was added
                     return s;
                 }
             }
             catch { }
-            return new Settings();
+            return new Settings { TourSeen = false };
         }
 
         public static void SaveSettings(Settings s)

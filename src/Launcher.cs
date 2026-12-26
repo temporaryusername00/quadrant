@@ -165,6 +165,7 @@ namespace MultiRobloxGrid
             status("Signing in");
             bool test = !string.IsNullOrEmpty(TestPlayer);
             string ticket = test ? "test" : RobloxApi.GetAuthTicket(acc.Cookie);
+            if (ct.IsCancellationRequested) return IntPtr.Zero;
             string uri = BuildProtocolUri(ticket, target);
 
             string ver;

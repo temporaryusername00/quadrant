@@ -29,8 +29,11 @@ namespace MultiRobloxGrid
         bool statusError;
 
         // launch queue (one client at a time so each new window maps to the right account)
-        readonly Queue<Tile> queue = new Queue<Tile>();
+        readonly List<Tile> queue = new List<Tile>();
         readonly object qLock = new object();
+        Tile current;                       // the tile being launched right now (guarded by qLock, like the next two)
+        bool countingDown;                  // ...and it is still waiting for its turn, nothing has been started
+        CancellationTokenSource attemptCts; // stops the current countdown or attempt
         readonly AutoResetEvent qSignal = new AutoResetEvent(false);
         readonly CancellationTokenSource cts = new CancellationTokenSource();
 
@@ -120,6 +123,7 @@ namespace MultiRobloxGrid
             var add = new FlatButton("Add", ButtonKind.Secondary) { Glyph = Ui.GAdd, Size = new Size(Ui.S(74), Ui.S(30)) };
             head.Resize += delegate { add.Location = new Point(head.Width - add.Width - Ui.S(14), divider + Ui.S(13)); head.Invalidate(); };
             add.Click += delegate { AddAccount(); };
+            addBtn = add;
             tips.SetToolTip(add, "Sign in with another Roblox account");
             head.Controls.AddRange(new Control[] { title, add });
 
@@ -181,9 +185,11 @@ namespace MultiRobloxGrid
                 layoutBtn.Location = new Point(fullBtn.Left -Ui.S(4) - layoutBtn.Width, y);
                 themeBtn.Location = new Point(layoutBtn.Left - Ui.S(4) - themeBtn.Width, y);
                 launchBtn.SetBounds(themeBtn.Left - Ui.S(14) - Ui.S(128), y, Ui.S(128), h);
-                int serverW = Ui.S(220);
+                // the two boxes share what is left; in a narrow window both shrink, so they never overlap
+                int room = Math.Max(0, launchBtn.Left - Ui.S(8) * 2 - pad);
+                int serverW = Math.Min(Ui.S(220), room * 46 / 100);
                 serverBox.SetBounds(launchBtn.Left - Ui.S(8) - serverW, y, serverW, h);
-                gameBox.SetBounds(pad, y, Math.Max(Ui.S(120), serverBox.Left - Ui.S(8) - pad), h);
+                gameBox.SetBounds(pad, y, room - serverW, h);
             };
             return bar;
         }
@@ -393,6 +399,8 @@ namespace MultiRobloxGrid
             int back = AdoptRunning(stranded[0], stranded[1], true);
             if (back > 0) SetStatus("Picked up " + back + (back == 1 ? " game" : " games") + " that were still open from last time.");
 
+            if (settings.TourSeen == false) BeginInvoke((Action)ShowTour); // brand new user (or not finished yet)
+
             // test hooks
             string adopt = Environment.GetEnvironmentVariable("MRG_TEST_ADOPT");
             if (!string.IsNullOrEmpty(adopt))
@@ -436,7 +444,14 @@ namespace MultiRobloxGrid
                     System.IO.File.WriteAllText(path, WindowState + " " + ClientSize.Width + "x" + ClientSize.Height + "\r\n" + grid.AlignmentReport());
                 return;
             }
-            if (m.Msg == 0x0047 /* WM_WINDOWPOSCHANGED: moved, resized, snapped, maximized, restored */ ||
+            if (m.Msg == 0x8008 && Environment.GetEnvironmentVariable("MRG_TEST_PLAYER") != null) // test aid: force launch tile n
+            {
+                int n = m.WParam.ToInt32();
+                int how = m.LParam.ToInt32(); // 0 = right away, 1 = ask first, 2 = just open its menu
+                if (n < grid.Tiles.Count) UI(() => { if (how == 2) ShowTileMenu(grid.Tiles[n]); else ForceLaunch(grid.Tiles[n], how == 1); });
+                return;
+            }
+            if (m.Msg == 0x0047/* WM_WINDOWPOSCHANGED: moved, resized, snapped, maximized, restored */ ||
                 m.Msg == 0x02E0 /* WM_DPICHANGED: dragged to a monitor with different scaling */)
             {
                 base.WndProc(ref m);
@@ -669,8 +684,54 @@ namespace MultiRobloxGrid
             t.Status = "Waiting";
             t.Failed = false;
             t.RefreshHeader();
-            lock (qLock) queue.Enqueue(t);
+            lock (qLock) { queue.Remove(t); queue.Add(t); }
             qSignal.Set();
+        }
+
+        /// <summary>
+        /// Starts this game now: no countdown and ahead of the others. An attempt that is stuck is stopped
+        /// and started over. If Roblox refuses (too many sign-ins), the normal wait and retry take over.
+        /// </summary>
+        void ForceLaunch(Tile t, bool ask = true)
+        {
+            if (ask && t.Alive && Dialog.Show(this, "Force launch",
+                    t.Caption + " is open. Force launch closes it and starts it again right away.", "Force launch", "Cancel") != DialogResult.OK) return;
+            if (t.IsDisposed) return;
+            if (!SingletonBypass.Active) ArmSingleton(false);
+            if (!SingletonBypass.Active) return; // an outside game is open; the status bar says to close it
+
+            StopGame(t);
+            t.Failed = false;
+            lock (qLock)
+            {
+                t.Force = true;
+                if (current == t) { t.Status = "Starting now"; attemptCts.Cancel(); }
+                else
+                {
+                    queue.Remove(t);
+                    queue.Insert(0, t);
+                    // another game that is only counting down steps aside; one that is really opening gets to finish
+                    if (current != null && countingDown) attemptCts.Cancel();
+                    t.Status = current == null || countingDown ? "Starting now" : "Next, as soon as " + current.Caption + " has opened";
+                }
+            }
+            qSignal.Set();
+            t.RefreshHeader();
+            list.Invalidate();
+            SetStatus("Force launching " + t.Caption + ".");
+        }
+
+        static void KillClient(int pid)
+        {
+            if (pid <= 0) return;
+            try { using (var p = Process.GetProcessById(pid)) p.Kill(); } catch { }
+        }
+
+        /// <summary>Closes the tile's game but keeps the tile, ready for another launch.</summary>
+        static void StopGame(Tile t)
+        {
+            if (t.Alive) KillClient(t.Pid);
+            t.Hwnd = IntPtr.Zero; t.Attached = false; t.Pid = 0;
         }
 
         void WorkerLoop()
@@ -678,9 +739,8 @@ namespace MultiRobloxGrid
             while (!cts.IsCancellationRequested)
             {
                 Tile t = null;
-                lock (qLock) if (queue.Count > 0) t = queue.Dequeue();
+                lock (qLock) if (queue.Count > 0) { t = current = queue[0]; queue.RemoveAt(0); BeginAttempt(true); }
                 if (t == null) { qSignal.WaitOne(); continue; }
-                if (t.IsDisposed) continue;
 
                 Action<string> status = s => UI(() => { if (!t.IsDisposed) { t.Status = s; t.RefreshHeader(); list.Invalidate(); } });
                 Action<string> fail = s => UI(() =>
@@ -693,13 +753,37 @@ namespace MultiRobloxGrid
                 {
                     int pid = 0;
                     IntPtr hwnd = IntPtr.Zero;
+                    bool steppedAside = false;
                     for (int attempt = 1; ; attempt++)
                     {
-                        WaitForSignInSlot(t, status);
+                        CancellationToken stop;
+                        bool wait;
+                        lock (qLock) { stop = BeginAttempt(true); wait = !t.Force && !(queue.Count > 0 && queue[0].Force); }
+                        if (wait) WaitForSignInSlot(t, status, stop);
                         if (t.IsDisposed || cts.IsCancellationRequested) break;
-                        try { hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, cts.Token, out pid); break; }
-                        catch (Launcher.TooManySignInsException) { if (attempt >= 3) throw; } // wait a full gap, then go again
+                        lock (qLock)
+                        {
+                            if (!t.Force && queue.Count > 0 && queue[0].Force)
+                            {
+                                // someone else is being force launched: go right behind them
+                                int at = 0;
+                                while (at < queue.Count && queue[at].Force) at++;
+                                queue.Insert(at, t);
+                                steppedAside = true;
+                                break;
+                            }
+                            t.Force = false;
+                            stop = BeginAttempt(false);
+                        }
+                        try { hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, stop, out pid); }
+                        catch (Launcher.TooManySignInsException) { if (!Forced(t)) { if (attempt >= 3) throw; continue; } } // wait a full gap, then go again
+                        catch (Exception) { if (!Forced(t)) throw; }
+                        lock (qLock) if (!t.Force) { current = null; break; }
+                        // force launched during its own attempt: drop that one and start over at once
+                        KillClient(pid);
+                        pid = 0; hwnd = IntPtr.Zero; attempt = 0;
                     }
+                    if (steppedAside) { status("Waiting"); continue; }
                     if (t.IsDisposed && hwnd == IntPtr.Zero) continue; // its tile was closed while waiting
                     if (hwnd == IntPtr.Zero)
                     {
@@ -719,17 +803,28 @@ namespace MultiRobloxGrid
                 {
                     fail(ex.Message);
                 }
+                finally { lock (qLock) current = null; }
             }
         }
 
+        bool Forced(Tile t) { lock (qLock) return t.Force; }
+
+        /// <summary>Call with qLock held: a fresh way to stop what the worker does next.</summary>
+        CancellationToken BeginAttempt(bool waiting)
+        {
+            countingDown = waiting;
+            attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            return attemptCts.Token;
+        }
+
         /// <summary>Counts down on the tile until Roblox will accept another client sign-in.</summary>
-        void WaitForSignInSlot(Tile t, Action<string> status)
+        void WaitForSignInSlot(Tile t, Action<string> status, CancellationToken stop)
         {
             int left;
-            while (!t.IsDisposed && !cts.IsCancellationRequested && (left = Launcher.SecondsUntilNextSignIn(settings.LaunchDelaySeconds)) > 0)
+            while (!t.IsDisposed && !stop.IsCancellationRequested && (left = Launcher.SecondsUntilNextSignIn(settings.LaunchDelaySeconds)) > 0)
             {
                 status("Starting in " + left + "s. Roblox limits how fast accounts can sign in.");
-                cts.Token.WaitHandle.WaitOne(1000);
+                stop.WaitHandle.WaitOne(1000);
             }
         }
 
@@ -810,12 +905,12 @@ namespace MultiRobloxGrid
             if (fullBar != null) Ui.Item(m.Items, "Exit fullscreen", () => SetFullscreen(false));
             else Ui.Item(m.Items, "Play fullscreen", () => { grid.FocusedTile = t; SetFullscreen(true); grid.Activate(t); });
             if (t.Account != null && t.Target != null)
-                Ui.Item(m.Items, "Rejoin", () =>
-                {
-                    if (t.Pid > 0) { try { using (var p = Process.GetProcessById(t.Pid)) p.Kill(); } catch { } }
-                    t.Hwnd = IntPtr.Zero; t.Attached = false; t.Pid = 0;
-                    Enqueue(t);
-                });
+            {
+                // not while it is already waiting or starting: that would open the same account twice
+                if (t.Alive || t.Failed || t.Status == "Closed")
+                    Ui.Item(m.Items, "Rejoin", () => { StopGame(t); Enqueue(t); });
+                Ui.Item(m.Items, "Force launch (skip the wait)", () => ForceLaunch(t));
+            }
             if (t.Target != null)
                 Ui.Item(m.Items, "Copy game link", () => Clipboard.SetText(GameLink(t.Target)));
             m.Items.Add(new ToolStripSeparator());
@@ -904,6 +999,7 @@ namespace MultiRobloxGrid
             m.Items.Add(new ToolStripSeparator());
             Ui.Item(m.Items, "Enable Multi Instance", () => ArmSingleton(true));
             Ui.Item(m.Items, "Keyboard shortcuts", ShowShortcuts);
+            Ui.Item(m.Items, "Show walkthrough", ShowTour, false, grid.Tiles.Count == 0); // games would cover it
             Ui.Item(m.Items, "Open data folder", () => OpenUrl(AccountStore.Dir));
             m.Show(settingsBtn, new Point(settingsBtn.Width - m.PreferredSize.Width, settingsBtn.Height + Ui.S(4)));
         }
@@ -922,6 +1018,33 @@ namespace MultiRobloxGrid
             grid.SetEmbedded(embedded);
             settings.Embedded = embedded;
             SaveSettings();
+        }
+
+        Tour tour;
+        Control addBtn;
+
+        /// <summary>The walkthrough: shown once to new users, and any time from the settings menu.</summary>
+        void ShowTour()
+        {
+            if (tour != null || grid.Tiles.Count > 0) return;
+            tour = new Tour(new List<Tour.Step>
+            {
+                new Tour.Step("Welcome to " + Brand.Name, "Play several Roblox accounts at once, side by side in one window. Here's a quick look around."),
+                new Tour.Step("Add your accounts", "Click Add and sign in on Roblox's own page. Do this once for each account. Your password only goes to Roblox.", addBtn),
+                new Tour.Step("Pick who's playing", "Tick the accounts you want to use. Double-click one to launch just that account, or right-click it for more.", list),
+                new Tour.Step("Choose a game", "Paste a Roblox game link here. To put everyone in the same server, add a server ID too.", gameBox, serverBox),
+                new Tour.Step("Launch", "Games open one at a time, about a minute apart. That's as fast as Roblox lets accounts sign in.", launchBtn),
+                new Tour.Step("Play", "Each game gets its own tile here. Click one to play it. The three dots on a tile have more, like Rejoin and Force launch.", grid),
+                new Tour.Step("Make it yours", "Change the colors, grid layout and settings, or go fullscreen with Ctrl+Alt+F. You can replay this from the gear icon.", themeBtn, layoutBtn, fullBtn, settingsBtn),
+            },
+            () =>
+            {
+                tour = null;
+                settings.TourSeen = true;
+                SaveSettings();
+                ActiveControl = list;
+            });
+            tour.Open(this);
         }
 
         void ShowShortcuts()
