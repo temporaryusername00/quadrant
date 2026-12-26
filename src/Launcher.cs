@@ -24,6 +24,18 @@ namespace MultiRobloxGrid
         /// <summary>Accepts a place id, any roblox.com game URL (with privateServerLinkCode / gameInstanceId), or a start?placeId= URL.</summary>
         public static JoinTarget Parse(string place, string job)
         {
+            const string NotAGame = "That doesn't look like a game link or place ID.";
+            try
+            {
+                var t = Read(place, job, NotAGame);
+                if (t.PlaceId <= 0) throw new Exception(NotAGame);
+                return t;
+            }
+            catch (OverflowException) { throw new Exception(NotAGame); } // a number longer than any place ID
+        }
+
+        static JoinTarget Read(string place, string job, string notAGame)
+        {
             place = (place ?? "").Trim();
             job = (job ?? "").Trim();
             var t = new JoinTarget();
@@ -32,7 +44,7 @@ namespace MultiRobloxGrid
             if (long.TryParse(place, out id)) t.PlaceId = id;
             else if ((m = Regex.Match(place, @"/games/(\d+)", RegexOptions.IgnoreCase)).Success) t.PlaceId = long.Parse(m.Groups[1].Value);
             else if ((m = Regex.Match(place, @"[?&]placeId=(\d+)", RegexOptions.IgnoreCase)).Success) t.PlaceId = long.Parse(m.Groups[1].Value);
-            else throw new Exception("That doesn't look like a game link or place ID.");
+            else throw new Exception(notAGame);
 
             if ((m = Regex.Match(place, @"[?&]privateServerLinkCode=([^&#]+)", RegexOptions.IgnoreCase)).Success) t.LinkCode = Uri.UnescapeDataString(m.Groups[1].Value);
             if ((m = Regex.Match(place, @"[?&](?:gameInstanceId|jobId|gameId)=([0-9a-fA-F-]{36})", RegexOptions.IgnoreCase)).Success) t.JobId = m.Groups[1].Value;

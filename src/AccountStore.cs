@@ -27,6 +27,23 @@ namespace MultiRobloxGrid
         }
     }
 
+    /// <summary>A game on the home screen. LinkCode is set for a private server link.</summary>
+    public class SavedGame
+    {
+        public string Name { get; set; }
+        public long PlaceId { get; set; }
+        public string LinkCode { get; set; }
+        /// <summary>Local time of the last launch, "2026-01-31 18:05" (sorts as text). Null = never.</summary>
+        public string LastPlayed { get; set; }
+    }
+
+    /// <summary>A named set of accounts (user IDs) that can be ticked with one click.</summary>
+    public class AccountGroup
+    {
+        public string Name { get; set; }
+        public List<long> Accounts { get; set; }
+    }
+
     public class Settings
     {
         public string LastPlace { get; set; }
@@ -43,7 +60,13 @@ namespace MultiRobloxGrid
         public bool Matte { get; set; }
         /// <summary>The first-launch walkthrough was finished or skipped (null = settings from before it existed).</summary>
         public bool? TourSeen { get; set; }
-        public Settings() {Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet"; }
+        public List<SavedGame> SavedGames { get; set; }
+        public List<AccountGroup> Groups { get; set; }
+        public Settings()
+        {
+            Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet";
+            SavedGames = new List<SavedGame>(); Groups = new List<AccountGroup>();
+        }
     }
 
     /// <summary>
@@ -103,6 +126,9 @@ namespace MultiRobloxGrid
                     var s = Json.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new Settings();
                     if (s.LaunchDelaySeconds < Launcher.MinSignInGapSeconds) s.LaunchDelaySeconds = 0; // older, too short choices
                     if (s.TourSeen == null) s.TourSeen = true; // already used the app before the walkthrough was added
+                    // tolerate a hand-edited file
+                    s.SavedGames = (s.SavedGames ?? new List<SavedGame>()).FindAll(g => g != null && g.PlaceId > 0 && !string.IsNullOrEmpty(g.Name));
+                    s.Groups = (s.Groups ?? new List<AccountGroup>()).FindAll(g => g != null && g.Accounts != null && !string.IsNullOrEmpty(g.Name));
                     return s;
                 }
             }

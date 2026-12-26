@@ -135,6 +135,26 @@ namespace MultiRobloxGrid
             return result;
         }
 
+        /// <summary>placeId -> game picture URL (16:9 PNG).</summary>
+        public static Dictionary<long, string> GetPlacePictureUrls(List<long> placeIds)
+        {
+            var result = new Dictionary<long, string>();
+            for (int i = 0; i < placeIds.Count; i += 50)
+            {
+                string ids = string.Join(",", placeIds.GetRange(i, Math.Min(50, placeIds.Count - i)));
+                var r = Send("GET", "https://thumbnails.roblox.com/v1/assets?assetIds=" + ids + "&size=768x432&format=Png", null, null, null);
+                if (r.Status != 200) continue;
+                var d = Json.Deserialize<Dictionary<string, object>>(r.Body);
+                foreach (object o in (System.Collections.ArrayList)d["data"])
+                {
+                    var e = (Dictionary<string, object>)o;
+                    if (Convert.ToString(e["state"]) == "Completed" && e["imageUrl"] != null)
+                        result[Convert.ToInt64(e["targetId"])] = Convert.ToString(e["imageUrl"]);
+                }
+            }
+            return result;
+        }
+
         public static byte[] Download(string url)
         {
             using (var wc = new WebClient())

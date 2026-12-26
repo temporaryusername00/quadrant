@@ -59,6 +59,15 @@ namespace MultiRobloxGrid
             if (CheckedChanged != null) CheckedChanged();
         }
 
+        /// <summary>Ticks exactly these accounts and unticks the rest.</summary>
+        public void SetChecked(List<long> ids)
+        {
+            Checked.Clear();
+            Checked.UnionWith(ids);
+            Invalidate();
+            if (CheckedChanged != null) CheckedChanged();
+        }
+
         int IndexAt(Point p)
         {
             int i = (p.Y - AutoScrollPosition.Y) / rowH;

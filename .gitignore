@@ -1,8 +1,9 @@
 # build output
-/OrbitManager.exe
+/Quadrant.exe
 *.tmp
 
 # never commit saved logins or settings
 accounts.dat
 settings.json
 avatars/
+games/

@@ -18,6 +18,9 @@ namespace MultiRobloxGrid
         public string Status = "Waiting";
         public bool Failed;
         public bool Force;              // start right away, without the wait (guarded by MainForm.qLock)
+        public int WaitLeft, WaitTotal; // seconds until it may start, while it is counting down
+        public bool Queued;             // waiting behind others; QueueBig and QueueSub say where in line
+        public string QueueBig = "", QueueSub = "";
         public bool Active;
         public bool Expanded;
         public bool Immersive;          // fullscreen: the game covers the whole tile, no header
@@ -30,10 +33,14 @@ namespace MultiRobloxGrid
         public bool AttachedEmbedded;
 
         public readonly Panel Header = new Panel();
-        public readonly Panel Body = new Panel();
-        public readonly FlatButton BtnFocus = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GExpand };
-        public readonly FlatButton BtnMenu = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GMore };
-        public readonly FlatButton BtnRetry = new FlatButton("Try again", ButtonKind.Secondary) { Glyph = Ui.GRefresh };
+        public readonly Panel Body = new Canvas();
+        public readonly FlatButton BtnFocus = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GExpand, AccessibleName = "Make bigger" };
+        public readonly FlatButton BtnMenu = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GMore, AccessibleName = "More" };
+        public readonly FlatButton BtnClose = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GClose, AccessibleName = "Close" };
+        /// <summary>The button next to the picture: Force launch while waiting, Try again after a failure.</summary>
+        public readonly FlatButton BtnAction = new FlatButton("Force launch", ButtonKind.Secondary) { Visible = false };
+
+        class Canvas : Panel { public Canvas() { DoubleBuffered = true; } }
         static readonly ToolTip tips = new ToolTip();
 
         public Tile(string caption)
@@ -49,7 +56,7 @@ namespace MultiRobloxGrid
             Header.Paint += PaintHeader;
             Header.Cursor = Cursors.Hand;
 
-            foreach (var b in new[] { BtnMenu, BtnFocus })
+            foreach (var b in new[] { BtnMenu, BtnFocus, BtnClose }) // docked right, so the last one is the outermost
             {
                 b.Size = new Size(Ui.S(30), Ui.S(26));
                 b.Radius = 5;
@@ -61,32 +68,31 @@ namespace MultiRobloxGrid
             Header.Padding = new Padding(0, Ui.S(3), Ui.S(4), Ui.S(3));
             tips.SetToolTip(BtnMenu, "More");
             tips.SetToolTip(BtnFocus, "Make bigger (Ctrl+Alt+" + Math.Max(1, Index) + ")");
+            tips.SetToolTip(BtnClose, "Close");
+            Header.Resize += delegate // tiny tile: room for the name first, the menu has these too
+            {
+                BtnClose.Visible = Header.Width >= Ui.S(230);
+                BtnFocus.Visible = Header.Width >= Ui.S(180);
+            };
 
             Body.Dock = DockStyle.Fill;
             Body.BackColor = Ui.Deep;
             Body.Paint += PaintBody;
-            Body.Resize += delegate { Body.Invalidate(); PlaceRetry(); };
-            BtnRetry.Size = new Size(Ui.S(120), Ui.S(32));
-            BtnRetry.Visible = false;
-            Body.Controls.Add(BtnRetry);
+            Body.Resize += delegate { Arrange(); Body.Invalidate(); };
+            Body.Controls.Add(BtnAction);
 
             Controls.Add(Body);
             Controls.Add(Header);
             RefreshHeader();
         }
 
-        void PlaceRetry()
-        {
-            BtnRetry.Location = new Point((Body.Width - BtnRetry.Width) / 2, Body.Height / 2 + Ui.S(50));
-        }
 
         public void RefreshHeader()
         {
             // in fullscreen only tiles without a running game keep a header (for its status and menu)
             Header.Visible = !Immersive || !Alive;
-            BtnRetry.Visible = Failed && Account != null && Target != null;
-            PlaceRetry();
-            BackColor = Active ? Ui.Accent : Ui.Line;
+            Arrange();
+            BackColor = Active ? Ui.Accent : Failed ? Brand.Mix(Ui.Line, Ui.Red, 0.6f) : Ui.Line;
             BtnFocus.Glyph = Expanded ? Ui.GCollapse : Ui.GExpand;
             tips.SetToolTip(BtnFocus, Expanded ? "Back to grid (Ctrl+Alt+G)" : Index > 0 && Index < 10 ? "Make bigger (Ctrl+Alt+" + Index + ")" : "Make bigger");
             BtnFocus.Invalidate();
@@ -119,29 +125,126 @@ namespace MultiRobloxGrid
             int dot = Ui.S(7);
             using (var b = new SolidBrush(StatusColor)) g.FillEllipse(b, x, (h - dot) / 2, dot, dot);
             x += dot + Ui.S(8);
-            int right = Header.Width - Ui.S(70);
+            int right = Header.Width - Ui.S(BtnClose.Visible ? 100 : BtnFocus.Visible ? 70 : 40);
             Size ns = TextRenderer.MeasureText(Caption, Ui.BodyBold);
             int nameW = Math.Min(ns.Width, Math.Max(0, right - x));
             Ui.DrawText(g, Caption, Ui.BodyBold, Ui.Text, new Rectangle(x, 0, nameW, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             x += nameW + Ui.S(8);
             if (right - x > Ui.S(30))
-                Ui.DrawText(g, Failed ? "Couldn't start" : Status, Ui.Small, Failed ? Ui.Red : Ui.Muted, new Rectangle(x, 0, right - x, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                Ui.DrawText(g, Failed ? "Failed" : Queued ? "Waiting" : WaitLeft > 0 ? "Up next" : Status, Ui.Small, Failed ? Ui.Red : Ui.Muted, new Rectangle(x, 0, right - x, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
+
+        // ---------------------------------------------------------------- while there is no game to show
+
+        bool Closed { get { return Status == "Closed"; } }
+        /// <summary>Roblox is being started right now: the ring turns.</summary>
+        public bool Opening { get { return Hwnd == IntPtr.Zero && !Failed && !Closed && !Queued && WaitLeft <= 0; } }
+
+        string BigText { get { return Failed ? "Didn't open" : Closed ? "Closed" : Queued ? QueueBig : WaitLeft > 0 ? "Starts in " + WaitLeft + "s" : "Opening"; } }
+        string SubText { get { return Closed ? "This game was closed" : Queued ? QueueSub : Status; } }
+        string ActionText
+        {
+            get
+            {
+                if (Account == null || Target == null || Hwnd != IntPtr.Zero) return null;
+                return Failed ? "Try again" : Closed ? "Play again" : Queued || WaitLeft > 0 ? "Force launch" : null;
+            }
+        }
+
+        Rectangle ring, bigRect, subRect; // ring is empty when the tile is too small for the picture
+        TextFormatFlags align;
+
+        /// <summary>
+        /// Places the picture, the texts and the button: side by side, or stacked in a narrow tile. In a very
+        /// small tile the picture goes first, then the button (the menu has the same things).
+        /// </summary>
+        void Arrange()
+        {
+            int w = Body.Width, h = Body.Height, pad = Ui.S(12), gap = Ui.S(22);
+            const TextFormatFlags measure = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+            string action = ActionText;
+            int bw = action == null ? 0 : TextRenderer.MeasureText(action, BtnAction.Font).Width + Ui.S(28), bh = Ui.S(32);
+            int bigH = Ui.S(26), minText = Ui.S(150);
+
+            int d = h >= Ui.S(230) ? Ui.S(104) : Ui.S(78);
+            bool side = w >= d + gap + minText + pad * 2 && h >= d + pad;
+            int textW = Math.Max(1, Math.Min(Ui.S(260), side ? w - d - gap - pad * 2 : w - pad * 2));
+            int subH = Math.Min(Ui.S(52), TextRenderer.MeasureText(SubText, Ui.Small, new Size(textW, 0), measure).Height);
+            int text = bigH + subH + (action == null ? 0 : Ui.S(10) + bh);
+            bool stacked = !side && h >= d + Ui.S(12) + text + pad;
+            if (!side && !stacked) d = 0;
+            bool button = action != null;
+            if (button && d == 0 && h < text + Ui.S(4)) { button = false; text = bigH + subH; }
+
+            if (side)
+            {
+                int used = Math.Max(bw, Math.Max(TextRenderer.MeasureText(BigText, Ui.Title).Width, TextRenderer.MeasureText(SubText, Ui.Small, new Size(textW, 0), measure).Width));
+                used = Math.Min(textW, Math.Max(minText, used));
+                int x = (w - d - gap - used) / 2, y = (h - text) / 2;
+                ring = new Rectangle(x, (h - d) / 2, d, d);
+                bigRect = new Rectangle(ring.Right + gap, y, textW, bigH);
+                align = TextFormatFlags.Left;
+            }
+            else
+            {
+                int y = Math.Max(0, (h - text - (d == 0 ? 0 : d + Ui.S(12))) / 2);
+                ring = d == 0 ? Rectangle.Empty : new Rectangle((w - d) / 2, y, d, d);
+                bigRect = new Rectangle((w - textW) / 2, d == 0 ? y : ring.Bottom + Ui.S(12), textW, bigH);
+                align = TextFormatFlags.HorizontalCenter;
+            }
+            subRect = new Rectangle(bigRect.X, bigRect.Bottom, textW, subH + Ui.S(2));
+            if (button)
+            {
+                BtnAction.Text = action;
+                BtnAction.SetBounds(side ? bigRect.X + Ui.S(3) : (w - bw) / 2, subRect.Bottom + Ui.S(8), bw, bh);
+            }
+            BtnAction.Visible = button;
+        }
+
+        /// <summary>Repaints just the turning ring.</summary>
+        public void Spin() { if (Opening && !ring.IsEmpty) Body.Invalidate(Rectangle.Inflate(ring, 4, 4)); }
 
         void PaintBody(object sender, PaintEventArgs e)
         {
             if (Hwnd != IntPtr.Zero && Attached) return;
-            var r = Body.ClientRectangle;
-            int mid = r.Height / 2;
-            int ps = Math.Min(Ui.S(64), r.Height / 3);
-            if (ps > Ui.S(24))
+            var g = e.Graphics;
+            Ui.Smooth(g);
+            if (!ring.IsEmpty) PaintRing(g);
+            Ui.DrawText(g, BigText, Ui.Title, Ui.Text, bigRect, align | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Ui.DrawText(g, SubText, Ui.Small, Failed ? Ui.Red : Ui.Muted, subRect, align | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+        }
+
+        /// <summary>The account's picture inside a ring that fills up while it waits.</summary>
+        void PaintRing(Graphics g)
+        {
+            float t = Ui.Sf(5);
+            var line = RectangleF.Inflate(ring, -t / 2, -t / 2);
+            var pic = Rectangle.Inflate(ring, -Ui.S(11), -Ui.S(11));
+            using (var circle = new System.Drawing.Drawing2D.GraphicsPath())
+            using (var back = new SolidBrush(Ui.Raised))
             {
-                Ui.Smooth(e.Graphics);
-                Brand.DrawPlanet(e.Graphics, new RectangleF((r.Width - ps) / 2f, mid - Ui.S(30) - ps, ps, ps), !Failed, false, Failed ? 70 : 200);
+                circle.AddEllipse(pic);
+                g.FillPath(back, circle);
+                Image img = Account == null ? null : Avatars.Get(Account.UserId);
+                if (img != null)
+                {
+                    using (var b = new TextureBrush(img, System.Drawing.Drawing2D.WrapMode.Clamp))
+                    {
+                        b.TranslateTransform(pic.X, pic.Y);
+                        b.ScaleTransform(pic.Width / (float)img.Width, pic.Height / (float)img.Height);
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.FillPath(b, circle);
+                    }
+                    if (Failed || Closed || Queued) using (var dim = new SolidBrush(Color.FromArgb(110, Ui.Deep))) g.FillPath(dim, circle);
+                }
+                else Ui.DrawText(g, string.IsNullOrEmpty(Caption) ? "?" : Caption.Substring(0, 1).ToUpperInvariant(), Ui.Title, Ui.Muted, pic, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
-            Ui.DrawText(e.Graphics, Caption, Ui.BodyBold, Ui.Text, new Rectangle(r.X, mid - Ui.S(22), r.Width, Ui.S(22)), TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
-            Ui.DrawText(e.Graphics, Status, Ui.Small, Failed ? Ui.Red : Ui.Muted, new Rectangle(r.X + Ui.S(16), mid + Ui.S(2), r.Width - Ui.S(32), Ui.S(60)),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
+            using (var p = new Pen(Failed ? Ui.Red : Ui.Line, t)) g.DrawEllipse(p, line);
+            using (var p = new Pen(Ui.AccentHi, t) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+            {
+                if (Opening) g.DrawArc(p, line, Environment.TickCount % 1200 * 0.3f - 90, 90);
+                else if (!Failed && !Queued && WaitLeft > 0 && WaitLeft < WaitTotal) g.DrawArc(p, line, -90, 360f * (WaitTotal - WaitLeft) / WaitTotal);
+            }
         }
 
         public bool Alive
@@ -189,9 +292,14 @@ namespace MultiRobloxGrid
         }
         public event Action<Tile> TileMenuRequested;
         public event Action TilesChanged;
-        public event Action<Tile> RetryRequested;
+        public event Action<Tile> RetryRequested, ForceRequested, CloseRequested;
+
+        Control home;
+        /// <summary>Fills the grid while nothing is running.</summary>
+        public void SetHome(Control c) { home = c; Controls.Add(c); Relayout(); }
 
         readonly Timer timer = new Timer();
+        readonly Timer spin = new Timer { Interval = 33 }; // only runs while a game is opening
 
         public GridHost()
         {
@@ -201,8 +309,13 @@ namespace MultiRobloxGrid
             Padding = normalPadding;
 
             timer.Interval = 250;
-            timer.Tick += delegate { Sync(); };
+            timer.Tick += delegate
+            {
+                Sync();
+                if (spin.Enabled != Tiles.Any(t => t.Opening && t.Visible)) spin.Enabled = !spin.Enabled;
+            };
             timer.Start();
+            spin.Tick += delegate { foreach (var t in Tiles) t.Spin(); };
             Theme.Changed += delegate
             {
                 if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
@@ -213,7 +326,9 @@ namespace MultiRobloxGrid
         // the space backdrop is drawn once per size and reused
         Bitmap backdrop;
 
-        protected override void OnPaintBackground(PaintEventArgs e)
+        protected override void OnPaintBackground(PaintEventArgs e) { PaintBackdrop(e.Graphics); }
+
+        public void PaintBackdrop(Graphics target)
         {
             var r = ClientRectangle;
             if (r.Width <= 0 || r.Height <= 0) return;
@@ -229,23 +344,7 @@ namespace MultiRobloxGrid
                     Brand.DrawStars(g, r, 1337, 1f, Ui.Sf(1));
                 }
             }
-            e.Graphics.DrawImageUnscaled(backdrop, 0, 0);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            if (Tiles.Count > 0) return;
-            var g = e.Graphics;
-            Ui.Smooth(g);
-            var r = ClientRectangle;
-            int ps = Math.Max(Ui.S(80), Math.Min(Ui.S(150), r.Height / 4));
-            int top = r.Height / 2 - (ps + Ui.S(96)) / 2;
-            Brand.DrawPlanet(g, new RectangleF((r.Width - ps) / 2f, top, ps, ps), true);
-            int ty = top + ps + Ui.S(18);
-            Ui.DrawText(g, "Nothing running", Ui.Title, Ui.Text, new Rectangle(0, ty, r.Width, Ui.S(28)), TextFormatFlags.HorizontalCenter);
-            Ui.DrawText(g, "Tick some accounts, paste a game link above, and hit Launch.\nEach game shows up here. Click one to play it.",
-                Ui.Body, Ui.Muted, new Rectangle(0, ty + Ui.S(34), r.Width, Ui.S(48)), TextFormatFlags.HorizontalCenter);
+            target.DrawImageUnscaled(backdrop, 0, 0);
         }
 
         public Tile AddTile(string caption, Account acc, JoinTarget target)
@@ -253,7 +352,12 @@ namespace MultiRobloxGrid
             var t = new Tile(caption) { Account = acc, Target = target };
             t.BtnFocus.Click += delegate { ToggleFocus(t); };
             t.BtnMenu.Click += delegate { if (TileMenuRequested != null) TileMenuRequested(t); };
-            t.BtnRetry.Click += delegate { if (RetryRequested != null) RetryRequested(t); };
+            t.BtnClose.Click += delegate { if (CloseRequested != null) CloseRequested(t); };
+            t.BtnAction.Click += delegate
+            {
+                var ask = t.Failed || t.Status == "Closed" ? RetryRequested : ForceRequested;
+                if (ask != null) ask(t);
+            };
             t.Header.DoubleClick += delegate { ToggleFocus(t); };
             t.Header.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left && e.Clicks == 1) Activate(t); };
             t.Body.MouseDown += delegate { Activate(t); };
@@ -368,6 +472,11 @@ namespace MultiRobloxGrid
                 Tiles[i].RefreshHeader();
             }
             Invalidate();
+            if (home != null)
+            {
+                home.Bounds = ClientRectangle;
+                home.Visible = Tiles.Count == 0;
+            }
             Rectangle area = new Rectangle(Padding.Left, Padding.Top,
                 ClientSize.Width - Padding.Horizontal, ClientSize.Height - Padding.Vertical);
             if (area.Width < 50 || area.Height < 50) return;

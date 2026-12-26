@@ -180,7 +180,7 @@ namespace MultiRobloxGrid
 
         static int Pad { get { return Ui.S(20); } }
         static int CardWidth { get { return Ui.S(350); } }
-        static int PlanetSize { get { return Ui.S(76); } }
+
 
         static int TextHeight(Step s)
         {
@@ -193,10 +193,7 @@ namespace MultiRobloxGrid
             int w = CardWidth, gap = Ui.S(14), edge = Ui.S(12);
             int height = Pad + Ui.S(28) + TextHeight(s) + Ui.S(18) + Ui.S(34) + Ui.S(16);
             if (h.IsEmpty)
-            {
-                height += PlanetSize + Ui.S(12);
                 return new RectangleF((Width - w) / 2, (Height - height) / 2, w, height);
-            }
             float x = Math.Max(edge, Math.Min(Width - w - edge, h.X + h.Width / 2 - w / 2f));
             float y = Math.Max(edge, Math.Min(Height - height - edge, h.Y + h.Height / 2 - height / 2f));
             var spots = new[]
@@ -309,11 +306,7 @@ namespace MultiRobloxGrid
             int y = r.Y + Pad, w = r.Width - Pad * 2;
             bool centered = s.Targets == null || s.Targets.Length == 0;
             var align = centered ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
-            if (centered)
-            {
-                if (words > 0.05f) Brand.DrawPlanet(g, new RectangleF(r.X + (r.Width - PlanetSize) / 2f, y, PlanetSize, PlanetSize), false, false, (int)(255 * words));
-                y += PlanetSize + Ui.S(12);
-            }
+
             Ui.DrawText(g, s.Title, Ui.Title, ink(Ui.Text), new Rectangle(r.X + Pad, y, w, Ui.S(26)), align | TextFormatFlags.EndEllipsis);
             y += Ui.S(28);
             Ui.DrawText(g, s.Text, Ui.Body, ink(Ui.Muted), new Rectangle(r.X + Pad, y, w, Math.Max(0, r.Bottom - y)), align | TextFormatFlags.WordBreak);

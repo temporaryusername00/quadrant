@@ -10,7 +10,7 @@ namespace MultiRobloxGrid
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
 
-        /// <summary>Orbit Manager is already open: show that window instead of a second copy.</summary>
+        /// <summary>The app is already open: show that window instead of a second copy.</summary>
         static void FocusRunningCopy()
         {
             var me = System.Diagnostics.Process.GetCurrentProcess();
@@ -33,8 +33,8 @@ namespace MultiRobloxGrid
             foreach (string f in new[] { "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
             {
                 if (System.IO.File.Exists(System.IO.Path.Combine(LibDir, f))) continue;
-                MessageBox.Show("Some of Orbit Manager's files are missing.\n\nUnzip the whole download first, and keep the \"lib\" folder next to OrbitManager.exe.",
-                    "Orbit Manager", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Some of Quadrant's files are missing.\n\nUnzip the whole download first, and keep the \"lib\" folder next to Quadrant.exe.",
+                    "Quadrant", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 #pragma warning disable 618 // the simple way to add a probing folder without shipping a .config file next to the exe

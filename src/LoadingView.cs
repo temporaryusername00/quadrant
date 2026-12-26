@@ -7,8 +7,7 @@ using System.Windows.Forms;
 namespace MultiRobloxGrid
 {
     /// <summary>
-    /// The loading screen shown while an account is being added: the app tile, a short title and
-    /// three dots that hop one after another. The still parts are painted once into a cached bitmap,
+    /// The loading screen shown while an account is being added: a short title and three dots that hop one after another. The still parts are painted once into a cached bitmap,
     /// so each frame only redraws the small strip with the dots. Animation is time-based (not
     /// frame-counted), so it stays smooth even if a frame arrives late.
     /// </summary>
@@ -69,10 +68,9 @@ namespace MultiRobloxGrid
 
         // ---------------------------------------------------------------- layout
 
-        int TileSize { get { return Ui.S(60); } }
-        int Dot { get { return Ui.S(8); } }
-        int DotGap { get { return Ui.S(9); } }
-        int Lift { get { return Ui.S(10); } }
+        int Dot { get { return Ui.S(10); } }
+        int DotGap { get { return Ui.S(10); } }
+        int Lift { get { return Ui.S(12); } }
 
         void BuildBackdrop()
         {
@@ -86,15 +84,9 @@ namespace MultiRobloxGrid
 
                 int titleH = TextRenderer.MeasureText(g, "Ag", Ui.Title).Height;
                 int detailH = TextRenderer.MeasureText(g, "Ag", Ui.Body).Height;
-                int block = TileSize + Ui.S(26) + titleH + Ui.S(6) + detailH + Ui.S(22) + Lift + Dot;
-                int top = (r.Height - block) / 2 - Ui.S(8);
-
-                // a soft pool of light under the tile, then the tile itself
-                float cx = r.Width / 2f;
-                Brand.DrawGlow(g, new PointF(cx, top + TileSize / 2f), TileSize * 1.5f, Color.FromArgb(46, Ui.Accent));
-                Brand.DrawTile(g, new RectangleF(cx - TileSize / 2f, top, TileSize, TileSize));
-
-                int y = top + TileSize + Ui.S(26);
+                int block = titleH + Ui.S(6) + detailH + Ui.S(22) + Lift + Dot;
+                int y = (r.Height - block) / 2 - Ui.S(8);
+                Brand.DrawGlow(g, new PointF(r.Width / 2f, r.Height / 2f), Ui.S(130), Color.FromArgb(34, Ui.Accent)); // soft light behind it
                 Ui.DrawText(g, title, Ui.Title, Ui.Text, new Rectangle(0, y, r.Width, titleH), TextFormatFlags.HorizontalCenter);
                 y += titleH + Ui.S(6);
                 Ui.DrawText(g, detail, Ui.Body, Ui.Muted, new Rectangle(0, y, r.Width, detailH), TextFormatFlags.HorizontalCenter);

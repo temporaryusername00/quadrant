@@ -1,11 +1,11 @@
-# Builds OrbitManager.exe (right here, next to this script) with the C# compiler that ships with
+# Builds Quadrant.exe (right here, next to this script) with the C# compiler that ships with
 # Windows (.NET Framework 4.x). No SDK or Visual Studio needed. The app loads Microsoft's WebView2 DLLs from lib\.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $csc = Join-Path $fw 'csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc (.NET Framework 4.x required)" }
-$out = Join-Path $root 'OrbitManager.exe'
+$out = Join-Path $root 'Quadrant.exe'
 $lib = Join-Path $root 'lib'
 
 # App icon: drawn by src\Brand.cs. Regenerated whenever the artwork code changes.
@@ -22,6 +22,6 @@ $src = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object FullN
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /r:System.Security.dll "/r:$fw\System.Web.Extensions.dll" "/r:$fw\System.Runtime.dll" "/r:$fw\System.Threading.Tasks.dll" `
     "/r:$lib\Microsoft.Web.WebView2.Core.dll" "/r:$lib\Microsoft.Web.WebView2.WinForms.dll" `
-    /win32manifest:"$root\src\app.manifest" /win32icon:"$ico" "/resource:$ico,Orbit.app.ico" $src
+    /win32manifest:"$root\src\app.manifest" /win32icon:"$ico" "/resource:$ico,Quadrant.app.ico" $src
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built $out"

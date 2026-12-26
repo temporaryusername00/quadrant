@@ -32,8 +32,7 @@ namespace MultiRobloxGrid
             B_LineStrong = Color.FromArgb(74, 62, 128), B_Text = Color.FromArgb(243, 241, 252), B_Muted = Color.FromArgb(166, 160, 196),
             B_Faint = Color.FromArgb(110, 103, 146), B_Accent = Color.FromArgb(124, 92, 246), B_AccentHi = Color.FromArgb(170, 146, 255),
             B_Pill = Color.FromArgb(48, 37, 96), B_PillLine = Color.FromArgb(104, 84, 186), B_Deep = Color.FromArgb(7, 5, 15),
-            B_TileTop = Color.FromArgb(138, 106, 255), B_TileBottom = Color.FromArgb(92, 58, 222),
-            B_Planet = Color.FromArgb(140, 110, 255), B_Star = Color.FromArgb(190, 170, 255);
+            B_Star = Color.FromArgb(190, 170, 255);
 
         /// <summary>The accent a theme would use (for the swatches in the menu).</summary>
         public static Color Swatch(string name)
@@ -70,8 +69,7 @@ namespace MultiRobloxGrid
             Ui.Text = Rehue(B_Text, h, s); Ui.Muted = Rehue(B_Muted, h, s); Ui.Faint = Rehue(B_Faint, h, s);
             Ui.Accent = Rehue(B_Accent, h, s); Ui.AccentHi = Rehue(B_AccentHi, h, s);
             Ui.Pill = Rehue(B_Pill, h, s); Ui.PillLine = Rehue(B_PillLine, h, s); Ui.Deep = Rehue(B_Deep, h, s);
-            Brand.TileTop = Rehue(B_TileTop, h, s); Brand.TileBottom = Rehue(B_TileBottom, h, s);
-            Brand.MarkPlanet = Rehue(B_Planet, h, s); Brand.StarTint = Rehue(B_Star, h, s);
+            Brand.StarTint = Rehue(B_Star, h, s);
             Brand.Matte = matte;
 
             // live change: swap the old palette colors for the new ones on every control, then repaint

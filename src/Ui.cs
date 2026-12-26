@@ -11,7 +11,7 @@ namespace MultiRobloxGrid
     /// <summary>Palette, fonts, sizing and drawing helpers shared by every window.</summary>
     internal static class Ui
     {
-        // Orbit palette: deep space background (title bar included), violet accents.
+        // Deep, dark background (title bar included) with violet accents.
         public static Color Bg = Brand.Space;                          // #0B0916
         public static Color Surface = Color.FromArgb(20, 16, 37);
         public static Color Raised = Color.FromArgb(29, 24, 54);
@@ -56,11 +56,12 @@ namespace MultiRobloxGrid
         public static readonly Font Title = F(12f, FontStyle.Bold);
         public static readonly Font Icon = new Font(IconFamily, 10f);
         public static readonly Font IconSmall = new Font(IconFamily, 8.5f);
+        public static readonly Font IconBig = new Font(IconFamily, 22f);
 
         // Segoe Fluent / MDL2 glyphs
         public const string GAdd = "\uE710", GMore = "\uE712", GSettings = "\uE713", GPlay = "\uE768",
             GExpand = "\uE740", GCollapse = "\uE73F", GClose = "\uE711", GGrid = "\uF0E2", GCheck = "\uE73E",
-            GScreen = "\uE7F4", GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765", GTheme = "\uE790";
+            GScreen = "\uE7F4", GRefresh = "\uE72C", GPerson = "\uE77B", GLock = "\uE72E", GBack = "\uE72B", GKeyboard = "\uE765", GTheme = "\uE790", GStar = "\uE734", GGame = "\uE7FC";
 
         static bool HasFont(string name)
         {
@@ -95,13 +96,13 @@ namespace MultiRobloxGrid
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
         static System.Drawing.Icon appIcon;
 
-        /// <summary>The Orbit planet icon, every size, from the .ico embedded at build time.</summary>
+        /// <summary>The app icon, every size, from the .ico embedded at build time.</summary>
         public static System.Drawing.Icon AppIcon()
         {
             if (appIcon != null) return appIcon;
             try
             {
-                using (var s = typeof(Ui).Assembly.GetManifestResourceStream("Orbit.app.ico"))
+                using (var s = typeof(Ui).Assembly.GetManifestResourceStream("Quadrant.app.ico"))
                     if (s != null) appIcon = new System.Drawing.Icon(s);
             }
             catch (Exception) { }
@@ -190,7 +191,9 @@ namespace MultiRobloxGrid
         public ButtonKind Kind = ButtonKind.Secondary;
         public string Glyph;
         public int Radius = 6;
-        bool hover, down;
+        /// <summary>Lit up: this is the one in use.</summary>
+        public bool On;
+        protected bool hover, down;
         DialogResult dialogResult;
 
         public FlatButton(string text, ButtonKind kind)
@@ -254,13 +257,13 @@ namespace MultiRobloxGrid
                     if (Brand.Matte && Enabled) border = Color.Empty;
                     break;
                 case ButtonKind.Secondary:
-                    fill = down ? Ui.Raised : hover ? Ui.Pill : Ui.Surface;
+                    fill = down ? Ui.Raised : hover || On ? Ui.Pill : Ui.Surface;
                     fg = Enabled ? Ui.Text : Ui.Faint;
-                    border = hover ? Ui.PillLine : Ui.Line;
+                    border = On ? Ui.Accent : hover ? Ui.PillLine : Ui.Line;
                     break;
                 default:
                     fill = down ? Ui.Raised : hover ? Ui.Pill : Color.Transparent;
-                    fg = !Enabled ? Ui.Faint : hover || down ? Ui.Text : Ui.Muted;
+                    fg = !Enabled ? Ui.Faint : On ? Ui.AccentHi : hover || down ? Ui.Text : Ui.Muted;
                     if (hover) border = Ui.PillLine;
                     break;
             }
@@ -349,6 +352,14 @@ namespace MultiRobloxGrid
             }
         }
 
+        Control trailing;
+        /// <summary>A small button inside the right end of the box.</summary>
+        public Control Trailing
+        {
+            get { return trailing; }
+            set { trailing = value; Controls.Add(value); PerformLayout(); }
+        }
+
         public override string Text { get { return Box.Text; } set { Box.Text = value; } }
         public bool Password { get { return Box.UseSystemPasswordChar; } set { Box.UseSystemPasswordChar = value; } }
 
@@ -361,6 +372,9 @@ namespace MultiRobloxGrid
             int pad = Ui.S(10);
             Box.Location = new Point(pad, (Height - Box.PreferredHeight) / 2 + 1);
             Box.Width = Width - pad * 2;
+            if (trailing == null) return;
+            trailing.Location = new Point(Width - trailing.Width - Ui.S(4), (Height - trailing.Height) / 2);
+            Box.Width = Math.Max(0, trailing.Left - Ui.S(4) - pad);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -442,7 +456,7 @@ namespace MultiRobloxGrid
                 f.ShowInTaskbar = false;
                 f.StartPosition = FormStartPosition.CenterParent;
                 int w = Ui.S(420);
-                var msg = new Label { Text = message, ForeColor = Ui.Text, Font = Ui.Body, Location = new Point(Ui.S(20), Ui.S(18)), MaximumSize = new Size(w - Ui.S(40), 0), AutoSize = true };
+                var msg = new Label { Text = message, UseMnemonic = false, ForeColor = Ui.Text, Font = Ui.Body, Location = new Point(Ui.S(20), Ui.S(18)), MaximumSize = new Size(w - Ui.S(40), 0), AutoSize = true };
                 f.Controls.Add(msg);
                 int y = msg.PreferredHeight + Ui.S(40);
                 f.ClientSize = new Size(w, y + Ui.S(52));
@@ -519,7 +533,8 @@ namespace MultiRobloxGrid
             }
         }
 
-        public static string Ask(IWin32Window owner, string title, string label, string value)
+        /// <param name="better">Looked up in the background; its answer replaces the starting text unless the user has typed.</param>
+        public static string Ask(IWin32Window owner, string title, string label, string value, Func<string> better = null)
         {
             using (var f = new BaseForm())
             {
@@ -529,14 +544,25 @@ namespace MultiRobloxGrid
                 f.ShowInTaskbar = false;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.ClientSize = new Size(Ui.S(380), Ui.S(150));
-                var l = new Label { Text = label, AutoSize = true, ForeColor = Ui.Muted, Location = new Point(Ui.S(20), Ui.S(18)) };
+                var l = new Label { Text = label, UseMnemonic = false, AutoSize = true, ForeColor = Ui.Muted, Location = new Point(Ui.S(20), Ui.S(18)) };
                 var tb = new TextField("") { Location = new Point(Ui.S(20), Ui.S(42)), Width = Ui.S(340) };
                 tb.Text = value;
                 int x = Ui.S(360);
                 f.Controls.AddRange(new Control[] { l, tb });
                 f.AcceptButton = Add(f, "Save", ButtonKind.Primary, DialogResult.OK, ref x, Ui.S(100));
                 f.CancelButton = Add(f, "Cancel", ButtonKind.Secondary, DialogResult.Cancel, ref x, Ui.S(100));
-                f.Shown += delegate { tb.Box.Focus(); tb.Box.SelectAll(); };
+                f.Shown += delegate
+                {
+                    tb.Box.Focus(); tb.Box.SelectAll();
+                    if (better == null) return;
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        string found = better();
+                        if (string.IsNullOrEmpty(found)) return;
+                        try { f.BeginInvoke((Action)(() => { if (!f.IsDisposed && tb.Text == value) { tb.Text = found; tb.Box.SelectAll(); } })); }
+                        catch (InvalidOperationException) { } // already closed
+                    });
+                };
                 return f.ShowDialog(owner) == DialogResult.OK ? tb.Text : null;
             }
         }
