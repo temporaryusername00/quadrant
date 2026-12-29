@@ -13,16 +13,21 @@ namespace MultiRobloxGrid
     /// </summary>
     internal class FullscreenBar : Form
     {
-        class Item { public Rectangle R; public string Text; public Tile Tile; public bool Exit; }
+        class Item { public Rectangle R; public string Text, Hint, Glyph; public Tile Tile; public bool Exit; }
 
         readonly GridHost grid;
         readonly Action exit;
         readonly Func<bool> inFront;
-        readonly Timer timer = new Timer { Interval = 30 };
+        readonly Timer timer = new Timer { Interval = 30 };  // looks where the mouse is
+        readonly FrameTimer fade;                            // runs only while the bar appears or goes away
+        readonly System.Diagnostics.Stopwatch fadeClock = new System.Diagnostics.Stopwatch();
+        const double InMs = 120, OutMs = 150;
+        bool want;
         readonly List<Item> items = new List<Item>();
         Rectangle screen;
         DateTime keepUntil;
         Item hot;
+        readonly Levels heat;
 
         public FullscreenBar(GridHost grid, Action exit, Func<bool> inFront)
         {
@@ -38,6 +43,9 @@ namespace MultiRobloxGrid
             Opacity = 0;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             timer.Tick += delegate { Step(); };
+            heat = new Levels(this);
+            fade = new FrameTimer(this);
+            fade.Tick += Fade;
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -57,6 +65,8 @@ namespace MultiRobloxGrid
             if (m.Msg == 0x21 /* WM_MOUSEACTIVATE */) { m.Result = (IntPtr)3 /* MA_NOACTIVATE */; return; }
             base.WndProc(ref m);
         }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Menus.Round(Handle); }
 
         public void Open(Form owner, Rectangle screenBounds)
         {
@@ -80,10 +90,11 @@ namespace MultiRobloxGrid
                 // second pass: too many games for full names, so numbers only
                 items.Clear();
                 int x = pad;
-                if (grid.Tiles.Count > 1) x = Add(x, pad, h, "Grid", null, false);
+                if (grid.Tiles.Count > 1) x = Add(x, pad, h, new Item { Text = "Grid", Glyph = Ui.GGrid });
                 foreach (var t in grid.Tiles)
-                    x = Add(x, pad, h, t.Index + (pass == 0 ? "  " + t.Caption : ""), t, false);
-                x = Add(x, pad, h, pass == 0 ? "Exit  (Ctrl+Alt+F)" : "Exit", null, true);
+                    x = Add(x, pad, h, new Item { Text = pass == 0 ? t.Caption : "", Hint = t.Index.ToString(), Tile = t });
+                split = x + Ui.S(3);
+                x = Add(x + Ui.S(8), pad, h, new Item { Text = "Exit", Glyph = Ui.GCollapse, Exit = true });
                 var size = new Size(x - Ui.S(4) + pad, h + pad * 2);
                 if (size.Width > max && pass == 0) continue;
                 Bounds = new Rectangle(screen.X + (screen.Width - size.Width) / 2, screen.Y + Ui.S(8), size.Width, size.Height);
@@ -92,11 +103,15 @@ namespace MultiRobloxGrid
             Invalidate();
         }
 
-        int Add(int x, int y, int h, string text, Tile tile, bool isExit)
+        int split; // where the line before Exit goes
+        static int LeadW { get { return Ui.S(28); } } // the icon or number in front of the name
+
+        int Add(int x, int y, int h, Item i)
         {
-            int w = Math.Min(Ui.S(170), TextRenderer.MeasureText(text, Ui.Body).Width + Ui.S(20));
-            items.Add(new Item { R = new Rectangle(x, y, w, h), Text = text, Tile = tile, Exit = isExit });
-            return x + w + Ui.S(4);
+            int w = i.Text.Length == 0 ? Ui.S(32) : Math.Min(Ui.S(170), LeadW + TextRenderer.MeasureText(i.Text, Ui.Body).Width + Ui.S(8));
+            i.R = new Rectangle(x, y, w, h);
+            items.Add(i);
+            return x + w + Ui.S(3);
         }
 
         void Step()
@@ -106,8 +121,18 @@ namespace MultiRobloxGrid
             var near = Rectangle.FromLTRB(Left - Ui.S(20), screen.Y, Right + Ui.S(20), Bottom + Ui.S(20));
             bool front = inFront();
             if (front && (zone.Contains(c) || (Opacity > 0 && near.Contains(c)))) keepUntil = DateTime.UtcNow.AddMilliseconds(500);
-            bool want = DateTime.UtcNow < keepUntil;
-            double o = Math.Max(0, Math.Min(1, Opacity + (want ? 0.25 : -0.2)));
+            want = DateTime.UtcNow < keepUntil;
+            if (fade.Enabled || Opacity == (want ? 1 : 0)) return;
+            fadeClock.Restart();
+            fade.Start();
+        }
+
+        void Fade()
+        {
+            double ms = fadeClock.Elapsed.TotalMilliseconds;
+            fadeClock.Restart();
+            double o = !Ui.Motion ? (want ? 1 : 0) : Math.Max(0, Math.Min(1, Opacity + (want ? ms / InMs : -ms / OutMs)));
+            if (o == (want ? 1 : 0)) fade.Stop();
             if (o == Opacity) return;
             Opacity = o;
             // fully hidden = really gone, so it can't catch clicks meant for the game
@@ -140,21 +165,30 @@ namespace MultiRobloxGrid
             var g = e.Graphics;
             Ui.Smooth(g);
             g.Clear(Ui.Surface);
-            using (var p = new Pen(Ui.LineStrong)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            using (var p = new Pen(Ui.LineStrong))
+            {
+                if (!Menus.Rounded) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+                g.DrawLine(p, split, Ui.S(13), split, Height - Ui.S(13));
+            }
             foreach (var i in items)
             {
-                bool on = !i.Exit && grid.FocusedTile == i.Tile && grid.Tiles.Count > 1;
-                if (on || i == hot)
+                object key = i.Exit ? "exit" : (object)i.Tile ?? "grid";
+                float on = heat.Of(Tuple.Create(key), !i.Exit && grid.FocusedTile == i.Tile && grid.Tiles.Count > 1), lit = heat.Of(key, i == hot);
+                if (on > 0 || lit > 0)
                     using (var path = Ui.Round(i.R, Ui.Sf(6)))
-                    using (var b = new SolidBrush(on ? Ui.Accent : Ui.Hover)) g.FillPath(b, path);
-                Ui.DrawText(g, i.Text, Ui.Body, on ? Ui.OnAccent : i.Exit ? Ui.Muted : Ui.Text, i.R,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    using (var b = new SolidBrush(Brand.Mix(Brand.Mix(Ui.Surface, Ui.Hover, lit), Ui.Accent, on))) g.FillPath(b, path);
+                bool bare = i.Text.Length == 0;
+                var lead = new Rectangle(i.R.X + (bare ? 0 : Ui.S(4)), i.R.Y, bare ? i.R.Width : LeadW - Ui.S(4), i.R.Height);
+                Ui.DrawText(g, i.Glyph ?? i.Hint, i.Glyph != null ? Ui.IconSmall : bare ? Ui.Body : Ui.Small, Brand.Mix(Brand.Mix(Ui.Muted, Ui.Text, bare ? 1 : lit), Ui.OnAccent, on), lead,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                Ui.DrawText(g, i.Text, Ui.Body, Brand.Mix(Brand.Mix(Ui.Muted, Ui.Text, i.Exit ? lit : 1), Ui.OnAccent, on), new Rectangle(i.R.X + LeadW - Ui.S(3), i.R.Y, i.R.Width - LeadW, i.R.Height),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) timer.Dispose();
+            if (disposing) { timer.Dispose(); fade.Dispose(); heat.Dispose(); }
             base.Dispose(disposing);
         }
     }

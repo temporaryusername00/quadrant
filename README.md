@@ -17,11 +17,14 @@ Quadrant lets you start as many Roblox games as you have accounts, then shows ea
 - **One click to focus.** Make any game fill the window, then jump back to the grid. Hotkeys switch between games.
 - **True fullscreen.** Fill the whole monitor with the grid or with a single game, and switch games from a small bar at the top.
 - **Same server for everyone.** Paste a game link and a server ID, and every account joins the same server. Private server links work too.
-- **Saved games.** Your games are on the home screen as picture cards, last played first. Click one and press Launch.
+- **Saved games.** Your games are on the home screen as picture cards, last played first, or drag them into your own order. Click one and press Launch.
 - **See who's next.** Accounts that are waiting show a countdown and their place in line. **Force launch** skips the wait.
+- **Auto-rejoin.** If a game loses its connection, its server shuts down, or Roblox crashes, the account goes back in by itself. It never rejoins after a kick, a ban, the idle limit, or when you leave on purpose. The taskbar icon flashes when an account drops out and when it is back, until you look.
+- **Play time.** Each tile shows how long that account has been playing.
+- **Setups.** Save the ticked accounts, the game, the server and the grid layout together, then start it all with one click.
 - **Account groups.** Save a set of accounts as a group and tick them all with one click.
 - **Logins checked for you.** Saved logins are checked when the app opens. Expired ones are marked, and double-clicking one signs it in again.
-- **Your colors.** Click the palette button in the top bar and pick a color circle (violet, blue, mint, rose, orange, graphite), or the color wheel for any color you like. Turn on **Matte finish** for flat colors with no gradients or glow.
+- **Your colors.** Click the palette button in the top bar and pick one of eight color blends (Aurora, Ocean, Sunset, Northern lights, Grape, Cherry blossom, Ember, Moonlight). Accounts that are playing get a soft outline that slowly moves through the same colors; **Playing glow** turns it off. Turn on **Matte finish** for flat colors with no gradients or glow.
 - **Never leaves games stuck.** If Quadrant crashes or is force-closed, the games keep running and go back into the grid the next time you open it.
 
 | Your games | Waiting for their turn | Signing in |
@@ -50,19 +53,27 @@ Quadrant needs the Microsoft Edge WebView2 Runtime for signing in. It's built in
 | Change the game or the server | Click the game at the top |
 | Pick a saved game | Click its card on the home screen, or click the game at the top and pick it from the list |
 | Rename or remove a saved game | Right-click its card, or click **⋯** next to it in the list |
-| Make a group of accounts | Tick them, then click **New group** (the **+** once you have one) above the account list. It shows up when you have two or more accounts |
+| Save a setup | Tick the accounts, choose the game and grid layout, then click **Save as a setup** on the home screen |
+| Start a setup | Click its play button. While games are running, use the layers icon at the top right |
+| Choose a setup without starting it | Click its card |
+| Change, rename or delete a setup | Right-click its card |
+| Make a group of accounts | Tick them, then click **New** next to **Groups**, under the account list. It shows up when you have two or more accounts |
 | Tick a group's accounts | Click the group. Click it again to untick them |
-| Launch, change, rename or delete a group | Right-click it |
+| Launch, change, rename or delete a group | Right-click it, or click its **⋯** |
+| Change the order of your accounts or saved games | Drag them. Press **Esc** while dragging to put it back |
 | Launch a single account | Double-click it |
 | Sign in again, rename, or remove an account | Right-click it |
 | Close a game | Click **×** on its tile |
 | Rejoin, copy the game link, or pop out a game | Click **⋯** on its tile |
 | Start a game now | Click **Force launch** on its tile. It skips the wait. If Roblox refuses, the normal wait and retry take over |
 | Restart a game that's stuck | Click **⋯** on its tile, then **Force launch** |
-| See the walkthrough again | The gear icon, then **Show walkthrough** (with no games open) |
+| See the walkthrough again | The gear icon, **Help**, then **Walkthrough** (with no games open) |
 | Retry a game that failed to start | Click **Try again** on its tile |
+| Turn auto-rejoin off or on | The gear icon, **Launching**, then **Rejoin after a disconnect**. It tries up to 3 times in 30 minutes |
+| Stop the taskbar icon from flashing | The gear icon, **Launching**, then **Flash the taskbar icon** |
+| Turn off the fades and slides | The gear icon, **Look**, then **Animations** |
 | Change the grid shape | The grid icon at the top right |
-| Window mode, wait between launches, and other tools | The gear icon at the top right |
+| Theme, glow, animations, wait between launches, window mode, and other tools | The gear icon at the top right |
 
 **Window mode.** **Overlay** (the default) keeps each game as its own real window, placed exactly over its tile, so keyboard and mouse lock work normally. **Embedded** puts the game windows inside the app instead.
 

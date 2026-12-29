@@ -5,5 +5,5 @@ using System.Reflection;
 [assembly: AssemblyProduct("Quadrant")]
 [assembly: AssemblyDescription("Run several Roblox accounts side by side in one window.")]
 [assembly: AssemblyCopyright("Quadrant")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]

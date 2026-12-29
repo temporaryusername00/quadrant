@@ -27,8 +27,16 @@ namespace MultiRobloxGrid
             gameBtn.Click += delegate { if ((DateTime.UtcNow - gameMenuClosed).TotalMilliseconds > 250) ShowGameMenu(); };
             tips.SetToolTip(gameBtn, "Change the game");
             home.PaintBack = grid.PaintBackdrop;
+            home.PaintVeil = grid.PaintVeil;
             home.Picked = PickCard;
             home.MenuRequested = (c, at) => ShowCardMenu(c, home.PointToScreen(at));
+            home.Reordered = order =>
+            {
+                settings.SavedGames = order;
+                settings.OwnGameOrder = true;
+                SaveSettings();
+                RefreshGames();
+            };
             home.AddRequested = () => UI(() => ShowGameMenu(true));
             grid.SetHome(home);
             RefreshGames();
@@ -55,11 +63,13 @@ namespace MultiRobloxGrid
             return m.Success ? Uri.UnescapeDataString(m.Groups[1].Value).Replace('-', ' ').Trim() : "";
         }
 
-        string NameOf(JoinTarget t)
+        string NameOf(JoinTarget t) { return NameOf(t, gameLink); }
+
+        string NameOf(JoinTarget t, string link)
         {
             var saved = SavedFor(t);
             if (saved != null) return saved.Name;
-            string n = GameArt.NameOf(t.PlaceId) ?? NameInLink(gameLink);
+            string n = GameArt.NameOf(t.PlaceId) ?? NameInLink(link);
             return n.Length > 0 ? n : "Place " + t.PlaceId;
         }
 
@@ -82,14 +92,16 @@ namespace MultiRobloxGrid
             RefreshGames();
         }
 
-        /// <summary>The cards to show: the chosen game first if it isn't saved, then the saved ones, last played first.</summary>
+        /// <summary>The cards to show: the chosen game first if it isn't saved, then the saved ones: last played first, until the user drags them into an order of their own.</summary>
         List<GameCard> Cards()
         {
             var chosen = ChosenGame();
             var current = SavedFor(chosen);
             var r = new List<GameCard>();
             if (chosen != null && current == null) r.Add(new GameCard { PlaceId = chosen.PlaceId, Name = NameOf(chosen), Note = "Not saved", On = true });
-            foreach (var g in settings.SavedGames.OrderByDescending(g => g.LastPlayed ?? "", StringComparer.Ordinal).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
+            IEnumerable<SavedGame> saved = settings.SavedGames;
+            if (!settings.OwnGameOrder) saved = saved.OrderByDescending(g => g.LastPlayed ?? "", StringComparer.Ordinal).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase);
+            foreach (var g in saved)
                 r.Add(new GameCard { Saved = g, PlaceId = g.PlaceId, Name = g.Name, On = g == current, Note = (string.IsNullOrEmpty(g.LinkCode) ? "" : "Private server \u00B7 ") + PlayedNote(g.LastPlayed) });
             return r;
         }
@@ -105,6 +117,7 @@ namespace MultiRobloxGrid
             gameBtn.Invalidate();
             var cards = Cards();
             home.SetCards(cards);
+            RefreshSetups();
             if (gameMenu != null) gameMenu.Invalidate(true);
             GameArt.Request(cards.Select(c => c.PlaceId).Distinct().ToList());
         }
@@ -129,14 +142,14 @@ namespace MultiRobloxGrid
 
         void ShowCardMenu(GameCard c, Point screen)
         {
-            var m = Ui.Menu();
+            var m = Menus.New();
             // the game menu stays open behind this one until something is picked
             Action<Action> then = a => { if (gameMenu != null) gameMenu.Close(); UI(a); };
-            if (c.Saved == null) Ui.Item(m.Items, "Save this game", () => then(() => SaveGame(ChosenGame())));
+            if (c.Saved == null) Menus.Add(m.Items, Ui.GStar, "Save this game", () => then(() => SaveGame(ChosenGame())));
             else
             {
-                Ui.Item(m.Items, "Rename", () => then(() => RenameGame(c.Saved)));
-                Ui.Item(m.Items, "Remove", () => then(() => RemoveGame(c.Saved)));
+                Menus.Add(m.Items, Menus.Rename, "Rename", () => then(() => RenameGame(c.Saved)));
+                Menus.AddDanger(m.Items, Menus.Trash, "Remove", () => then(() => RemoveGame(c.Saved)));
             }
             Form over = (Form)gameMenu ?? this;
             m.Show(over, over.PointToClient(screen));
@@ -208,7 +221,7 @@ namespace MultiRobloxGrid
 
         void RemoveGame(SavedGame g)
         {
-            if (Dialog.Show(this, "Remove saved game", "Remove " + g.Name + " from your saved games?", "Remove", "Cancel") != DialogResult.OK) return;
+            if (Dialog.Show(this, "Remove saved game", "Remove " + g.Name + " from your saved games?", "Remove", "Cancel", null, true) != DialogResult.OK) return;
             settings.SavedGames.Remove(g);
             SaveSettings();
             RefreshGames();
@@ -223,10 +236,8 @@ namespace MultiRobloxGrid
 
         // ================================================================== account groups
 
-        const int GroupRows = 3; // more groups than fit in this many rows go into a "More" menu
-
-        readonly Panel groupBar = new Panel { Dock = DockStyle.Top, BackColor = Ui.Bg };
-        readonly Dictionary<FlatButton, AccountGroup> groupBtns = new Dictionary<FlatButton, AccountGroup>();
+        readonly GroupPanel groupBar = new GroupPanel();
+        readonly Dictionary<GroupTile, AccountGroup> groupBtns = new Dictionary<GroupTile, AccountGroup>();
 
         /// <summary>Members that are still in the account list.</summary>
         List<long> MembersOf(AccountGroup g)
@@ -240,52 +251,13 @@ namespace MultiRobloxGrid
             return ids.Count > 0 && list.Checked.SetEquals(ids);
         }
 
-        /// <summary>Builds the row of buttons again after groups or accounts changed.</summary>
+        /// <summary>Builds the tiles again after groups or accounts changed.</summary>
         void RebuildGroups()
         {
-            groupBar.SuspendLayout();
-            foreach (var c in groupBar.Controls.Cast<Control>().ToArray()) { tips.SetToolTip(c, null); c.Dispose(); }
+            foreach (var tile in groupBtns.Keys) tips.SetToolTip(tile, null);
             groupBtns.Clear();
-
-            var groups = settings.Groups;
-            groupBar.Visible = accounts.Count > 1 || groups.Count > 0; // nothing to group with a single account
-            int left = Ui.S(14), right = Ui.S(290) - Ui.S(14), gap = Ui.S(6), h = Ui.S(28);
-
-            var add = new FlatButton(groups.Count == 0 ? "New group" : "", groups.Count == 0 ? ButtonKind.Secondary : ButtonKind.Icon) { Glyph = Ui.GAdd, AccessibleName = "New group" };
-            add.Size = new Size(groups.Count == 0 ? Ui.S(108) : h, h);
-            add.Click += delegate { UI(NewGroup); }; // later: making the group replaces this button
-            tips.SetToolTip(add, "Save the ticked accounts as a group");
-
-            int x = left, row = 0, shown = 0;
-            foreach (var g in groups)
-            {
-                var b = GroupButton(g);
-                if (row < GroupRows - 1 && x > left && x + b.Width > right) { x = left; row++; }
-                if (row == GroupRows - 1)
-                {
-                    // the last row keeps room for "More" and the plus
-                    int reserve = gap + add.Width + (shown < groups.Count - 1 ? gap + h : 0);
-                    if (x + b.Width + reserve > right) { tips.SetToolTip(b, null); b.Dispose(); groupBtns.Remove(b); break; }
-                }
-                b.Location = new Point(x, row * (h + gap));
-                groupBar.Controls.Add(b);
-                x += b.Width + gap;
-                shown++;
-            }
-            if (shown < groups.Count)
-            {
-                var rest = groups.Skip(shown).ToList();
-                var moreBtn = new FlatButton("", ButtonKind.Icon) { Glyph = Ui.GMore, Size = new Size(h, h), AccessibleName = "More groups", Location = new Point(x, row * (h + gap)) };
-                moreBtn.Click += delegate { ShowMoreGroups(moreBtn, rest); };
-                tips.SetToolTip(moreBtn, "More groups");
-                groupBar.Controls.Add(moreBtn);
-                x += h + gap;
-            }
-            if (x > left && x + add.Width > right) { x = left; row++; }
-            add.Location = new Point(x, row * (h + gap));
-            groupBar.Controls.Add(add);
-            groupBar.Height = (row + 1) * (h + gap) + Ui.S(6);
-            groupBar.ResumeLayout();
+            groupBar.SetTiles(settings.Groups.Select(g => GroupButton(g)).ToList());
+            LayoutRail();
             RefreshGroups();
         }
 
@@ -299,18 +271,14 @@ namespace MultiRobloxGrid
             }
         }
 
-        FlatButton GroupButton(AccountGroup g)
+        GroupTile GroupButton(AccountGroup g)
         {
-            var b = new FlatButton(g.Name, ButtonKind.Secondary);
-            b.Size = new Size(Math.Min(Ui.S(150), Math.Max(Ui.S(44), TextRenderer.MeasureText(g.Name, b.Font, Size.Empty, TextFormatFlags.NoPrefix).Width + Ui.S(20))), Ui.S(28));
-            b.Click += (s, e) =>
-            {
-                var me = e as MouseEventArgs;
-                if (me != null && me.Button == MouseButtons.Right) ShowGroupMenu(g, b, me.Location);
-                else if (me == null || me.Button == MouseButtons.Left) TickGroup(g, true);
-            };
-            var names = accounts.Where(a => g.Accounts.Contains(a.UserId)).Select(a => a.Label).ToList();
-            tips.SetToolTip(b, g.Name + ": " + (names.Count > 6 ? string.Join(", ", names.Take(5)) + " and " + (names.Count - 5) + " more" : string.Join(", ", names)) + "\nRight-click to launch, rename or change it");
+            var members = accounts.Where(a => g.Accounts.Contains(a.UserId)).ToList();
+            var b = new GroupTile(g.Name, members.Count);
+            b.Click += delegate { TickGroup(g, true); };
+            b.MenuRequested = at => ShowGroupMenu(g, b, at);
+            var names = members.Select(a => a.Label).ToList();
+            tips.SetToolTip(b, g.Name + ": " + (names.Count > 6 ? string.Join(", ", names.Take(5)) + " and " + (names.Count - 5) + " more" : string.Join(", ", names)));
             groupBtns[b] = g;
             return b;
         }
@@ -323,7 +291,7 @@ namespace MultiRobloxGrid
 
         void ShowGroupMenu(AccountGroup g, Control from, Point at)
         {
-            var m = Ui.Menu();
+            var m = Menus.New();
             GroupActions(m.Items, g);
             m.Show(from, at);
         }
@@ -331,31 +299,17 @@ namespace MultiRobloxGrid
         void GroupActions(ToolStripItemCollection items, AccountGroup g)
         {
             int n = list.Checked.Count;
-            Ui.Item(items, "Launch this group", () => { TickGroup(g, false); LaunchAccounts(list.CheckedAccounts()); });
-            items.Add(new ToolStripSeparator());
-            Ui.Item(items, n == 0 ? "Change to the ticked accounts" : n == 1 ? "Change to the ticked account" : "Change to the " + n + " ticked accounts",
+            Menus.Add(items, Ui.GPlay, "Launch this group", () => { TickGroup(g, false); LaunchAccounts(list.CheckedAccounts()); });
+            Menus.Line(items);
+            Menus.Add(items, Menus.People, n == 0 ? "Change to the ticked accounts" : n == 1 ? "Change to the ticked account" : "Change to the " + n + " ticked accounts",
                 () => { g.Accounts = CheckedIds(); GroupsChanged(); SetStatus("Updated " + g.Name + "."); }, false, n > 0 && !IsTicked(g));
-            Ui.Item(items, "Rename", () => RenameGroup(g));
-            Ui.Item(items, "Delete group", () =>
+            Menus.Add(items, Menus.Rename, "Rename", () => RenameGroup(g));
+            Menus.AddDanger(items, Menus.Trash, "Delete group", () =>
             {
-                if (Dialog.Show(this, "Delete group", "Delete the group " + g.Name + "? The accounts in it stay.", "Delete", "Cancel") != DialogResult.OK) return;
+                if (Dialog.Show(this, "Delete group", "Delete the group " + g.Name + "? The accounts in it stay.", "Delete", "Cancel", null, true) != DialogResult.OK) return;
                 settings.Groups.Remove(g);
                 GroupsChanged();
             });
-        }
-
-        void ShowMoreGroups(Control from, List<AccountGroup> rest)
-        {
-            var m = Ui.Menu();
-            foreach (var g in rest)
-            {
-                var group = g;
-                var it = Ui.Item(m.Items, MenuText(g.Name), null, IsTicked(g));
-                Ui.Item(it.DropDownItems, "Tick these accounts", () => TickGroup(group, false));
-                GroupActions(it.DropDownItems, g);
-                StyleDropDown(it);
-            }
-            m.Show(from, new Point(0, from.Height + Ui.S(4)));
         }
 
         List<long> CheckedIds() { return list.CheckedAccounts().Select(a => a.UserId).ToList(); }
@@ -381,13 +335,18 @@ namespace MultiRobloxGrid
         /// <summary>Asks until the name is one no other group has. Null = canceled or left empty.</summary>
         string AskGroupName(string title, string label, string value, AccountGroup self)
         {
+            return AskName(title, label, value, "group", settings.Groups.Where(x => x != self).Select(x => x.Name).ToList());
+        }
+
+        string AskName(string title, string label, string value, string kind, List<string> taken)
+        {
             while (true)
             {
                 value = Dialog.Ask(this, title, label, value);
                 if (value == null || (value = value.Trim()).Length == 0) return null;
                 string wanted = value;
-                if (!settings.Groups.Any(x => x != self && string.Equals(x.Name, wanted, StringComparison.CurrentCultureIgnoreCase))) return value;
-                label = "You already have a group with that name. Pick another:";
+                if (!taken.Any(x => string.Equals(x, wanted, StringComparison.CurrentCultureIgnoreCase))) return value;
+                label = "You already have a " + kind + " with that name. Pick another:";
             }
         }
 
@@ -402,6 +361,7 @@ namespace MultiRobloxGrid
         void GroupsChanged()
         {
             SaveSettings();
+            Ghost.Blend(groupBar, 180);
             RebuildGroups();
         }
     }

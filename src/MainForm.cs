@@ -23,7 +23,8 @@ namespace MultiRobloxGrid
         readonly Label countLabel = new Label();
         Panel railFoot;
         readonly Panel statusBar = new Panel();
-        readonly ToolTip tips = new ToolTip();
+        readonly ToolTip tips = new DarkTip();
+        Glide statusIn; // a new message fades in
         string statusText = "";
         bool statusError;
 
@@ -84,12 +85,13 @@ namespace MultiRobloxGrid
             chrome = new Control[] { statusBar, top, railLine, rail };
 
             new Thread(WorkerLoop) { IsBackground = true, Name = "launcher" }.Start();
+            SetUpRejoin();
 
             Move += delegate { grid.Sync(); };
             ResizeEnd += delegate { grid.Relayout(); };
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             FormClosed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; };
-            Avatars.Loaded += delegate { UI(() => { list.Invalidate(); grid.Invalidate(true); }); };
+            Avatars.Loaded += delegate { UI(() => { list.Invalidate(); groupBar.Invalidate(true); grid.Invalidate(true); }); };
             GameArt.Loaded += delegate { UI(RefreshGames); };
 
             list.SetItems(accounts);
@@ -120,7 +122,7 @@ namespace MultiRobloxGrid
             tips.SetToolTip(add, "Sign in with another Roblox account");
             head.Controls.AddRange(new Control[] { title, add });
 
-            var foot = new Panel { Dock = DockStyle.Bottom, Height = Ui.S(48), BackColor = Ui.Bg };
+            var foot = new Panel { Height = Ui.S(48), BackColor = Ui.Bg };
             var all = new FlatButton("Select all", ButtonKind.Ghost) { Bounds = new Rectangle(Ui.S(10), Ui.S(8), Ui.S(84), Ui.S(30)) };
             all.Click += delegate { list.SetAllChecked(true); };
             var none = new FlatButton("Clear", ButtonKind.Ghost) { Bounds = new Rectangle(Ui.S(96), Ui.S(8), Ui.S(60), Ui.S(30)) };
@@ -132,7 +134,6 @@ namespace MultiRobloxGrid
             foot.Controls.AddRange(new Control[] { all, none, countLabel });
             railFoot = foot;
 
-            list.Dock = DockStyle.Fill;
             list.CheckedChanged += UpdateCounts;
             list.Activated += a =>
             {
@@ -141,14 +142,37 @@ namespace MultiRobloxGrid
             };
             list.MenuRequested += ShowAccountMenu;
             list.AddRequested += AddAccount;
+            list.Reordered += delegate { AccountStore.SaveAccounts(accounts); };
             list.StatusOf = AccountStatus;
             list.StatusColorOf = AccountStatusColor;
+            list.Glow = settings.PlayingGlow;
 
-            rail.Controls.Add(list);
-            rail.Controls.Add(groupBar);
-            rail.Controls.Add(foot);
+            groupBar.New.Click += delegate { NewGroup(); };
+            tips.SetToolTip(groupBar.New, "Save the ticked accounts as a group");
+
+            railBody = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg };
+            railBody.Controls.AddRange(new Control[] { list, foot, groupBar });
+            railBody.Resize += delegate { LayoutRail(); };
+            rail.Controls.Add(railBody);
             rail.Controls.Add(head);
             return rail;
+        }
+
+        Panel railBody;
+
+        /// <summary>The accounts, then the groups right below them. Both scroll when there are many.</summary>
+        void LayoutRail()
+        {
+            if (railBody == null) return;
+            int w = railBody.Width, h = railBody.Height, foot = accounts.Count > 0 ? railFoot.Height : 0;
+            bool groups = accounts.Count > 1 || settings.Groups.Count > 0; // nothing to group with a single account
+            int people = list.AutoScrollMinSize.Height, room = h - foot, below = groups ? Math.Min(groupBar.Wanted, room / 2) : 0;
+            if (groups || accounts.Count == 1) people = Math.Min(people, room - below);
+            if (accounts.Count == 0) people = room - below;
+            list.SetBounds(0, 0, w, people);
+            railFoot.SetBounds(0, people, w, railFoot.Height);
+            groupBar.Visible = groups;
+            groupBar.SetBounds(0, people + foot, w, below);
         }
 
         const int TopBarHeight = 72;
@@ -156,21 +180,29 @@ namespace MultiRobloxGrid
         Control BuildTopBar()
         {
             var bar = new Panel { Dock = DockStyle.Top, Height = Ui.S(TopBarHeight), BackColor = Ui.Bg };
+            SetUpSetups();
             SetUpGames();
+            gameBtn.Reserve = Ui.S(120);
+            gameBtn.Controls.Add(launchBtn);
             launchBtn.Font = Ui.BodyBold;
-            launchBtn.Radius = 8;
+            launchBtn.Radius = 6;
+            launchBtn.Calm = true;
             launchBtn.Click += delegate { LaunchAccounts(list.CheckedAccounts()); };
 
+            layoutBtn.AccessibleName = "Grid layout";
+            settingsBtn.AccessibleName = "Settings";
+            themeBtn.AccessibleName = "Theme";
+            fullBtn.AccessibleName = "Fullscreen";
             tips.SetToolTip(layoutBtn, "Grid layout");
-            tips.SetToolTip(settingsBtn, "Settings and tools");
+            tips.SetToolTip(settingsBtn, "Settings");
             tips.SetToolTip(themeBtn, "Theme");
             tips.SetToolTip(fullBtn, "Fullscreen (Ctrl+Alt+F)");
             fullBtn.Click += delegate { SetFullscreen(true); };
             layoutBtn.Click += delegate { ShowLayoutMenu(); };
-            settingsBtn.Click += delegate { ShowSettingsMenu(); };
+            settingsBtn.Click += delegate { ShowSettings(); };
             themeBtn.Click += delegate { ShowThemeMenu(); };
-            foreach (var b in new[] { themeBtn, layoutBtn, fullBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
-            bar.Controls.AddRange(new Control[] { gameBtn, launchBtn, themeBtn, layoutBtn, fullBtn, settingsBtn });
+            foreach (var b in new[] { setupsBtn, themeBtn, layoutBtn, fullBtn, settingsBtn }) b.Size = new Size(Ui.S(36), Ui.S(36));
+            bar.Controls.AddRange(new Control[] { gameBtn, setupsBtn, themeBtn, layoutBtn, fullBtn, settingsBtn });
             bar.Resize += delegate
             {
                 int pad = Ui.S(12), y = (bar.Height - Ui.S(36)) / 2, h = Ui.S(52), right = bar.Width - pad;
@@ -178,10 +210,11 @@ namespace MultiRobloxGrid
                 fullBtn.Location = new Point(settingsBtn.Left - Ui.S(4) - fullBtn.Width, y);
                 layoutBtn.Location = new Point(fullBtn.Left - Ui.S(4) - layoutBtn.Width, y);
                 themeBtn.Location = new Point(layoutBtn.Left - Ui.S(4) - themeBtn.Width, y);
-                // game and Launch belong together on the left; in a narrow window the game gets shorter
-                int launchW = Ui.S(136), room = themeBtn.Left - Ui.S(14) - launchW - Ui.S(10) - pad;
-                gameBtn.SetBounds(pad, (bar.Height - h) / 2, Math.Max(0, Math.Min(Ui.S(470), room)), h);
-                launchBtn.SetBounds(gameBtn.Right + Ui.S(10), gameBtn.Top, launchW, h);
+                setupsBtn.Location = new Point(themeBtn.Left - Ui.S(4) - setupsBtn.Width, y);
+                // Launch sits inside the game it starts; in a narrow window the game's name gets shorter
+                int room = setupsBtn.Left - Ui.S(14) - pad;
+                gameBtn.SetBounds(pad, (bar.Height - h) / 2, Math.Max(0, Math.Min(Ui.S(560), room)), h);
+                launchBtn.SetBounds(gameBtn.Width - gameBtn.Reserve, (h - Ui.S(36)) / 2, gameBtn.Reserve - Ui.S(8), Ui.S(36));
             };
             return bar;
         }
@@ -209,7 +242,7 @@ namespace MultiRobloxGrid
                 Ui.DrawText(g, right, Ui.Small, Ui.Muted, new Rectangle(statusBar.Width - rs.Width - Ui.S(14), 0, rs.Width + 2, h), TextFormatFlags.VerticalCenter);
                 int sx = x + TextRenderer.MeasureText(lockText, Ui.Small).Width + Ui.S(24);
                 if (statusText.Length > 0)
-                    Ui.DrawText(g, statusText, Ui.Small, statusError ? Ui.Red : Ui.Text,
+                    Ui.DrawText(g, statusText, Ui.Small, Brand.Mix(Ui.Bg, statusError ? Ui.Red : Ui.Text, statusIn == null ? 1 : statusIn.Value),
                         new Rectangle(sx, 0, Math.Max(0, statusBar.Width - rs.Width - Ui.S(40) - sx), h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             };
             return statusBar;
@@ -218,9 +251,12 @@ namespace MultiRobloxGrid
         void SetStatus(string s, bool error = false)
         {
             if (InvokeRequired) { UI(() => SetStatus(s, error)); return; }
+            if (statusText == (s ?? "") && statusError == error) return;
             statusText = s ?? "";
             statusError = error;
-            statusBar.Invalidate();
+            if (statusIn == null) statusIn = new Glide(statusBar, 220, statusBar.Invalidate);
+            statusIn.Go(0, true);
+            statusIn.Go(1);
         }
 
         void UpdateCounts()
@@ -230,6 +266,7 @@ namespace MultiRobloxGrid
             if (railFoot != null) railFoot.Visible = accounts.Count > 0;
             launchBtn.Text = n > 1 ? "Launch " + n : "Launch";
             RefreshGroups();
+            RefreshSetups();
             settings.Selected = list.Checked.ToList();
             AccountStore.SaveSettings(settings);
         }
@@ -353,7 +390,7 @@ namespace MultiRobloxGrid
         {
             var t = grid.Tiles.LastOrDefault(x => x.Account == a);
             if (t == null) return expired.Contains(a.UserId) ? "Sign in again" : "";
-            if (t.Alive) return "Playing";
+            if (t.Alive) return t.Status == "Disconnected" || t.Status == "Not in game" ? t.Status : "Playing";
             if (t.Failed) return "Failed";
             if (t.Status == "Closed") return "";
             return t.Queued ? "Waiting" : "Starting";
@@ -377,6 +414,9 @@ namespace MultiRobloxGrid
             Native.RegisterHotKey(Handle, HK_FULL, m, (uint)Keys.F);
             for (int i = 1; i <= 9; i++) Native.RegisterHotKey(Handle, HK_TILE + i, m, (uint)(Keys.D0 + i));
         }
+
+        protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); if (IsHandleCreated) Ghost.Clear(Handle); }
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); if (IsHandleCreated) Ghost.Clear(Handle); }
 
         protected override void OnShown(EventArgs e)
         {
@@ -410,8 +450,8 @@ namespace MultiRobloxGrid
                 lt.Tick += delegate { lt.Dispose(); AddAccount(); };
                 lt.Start();
             }
-            if (open == "shortcuts") BeginInvoke((Action)ShowShortcuts);
-            if (open == "settings") BeginInvoke((Action)ShowSettingsMenu);
+            if (open == "shortcuts") BeginInvoke((Action)(() => ShowShortcuts(this)));
+            if (open == "settings") BeginInvoke((Action)ShowSettings);
             if (open == "theme") BeginInvoke((Action)ShowThemeMenu);
             string liveTheme = Environment.GetEnvironmentVariable("MRG_TEST_THEME"); // test aid: "Name" or "Name|matte", applied live
             if (!string.IsNullOrEmpty(liveTheme))
@@ -421,7 +461,7 @@ namespace MultiRobloxGrid
                 {
                     t.Dispose();
                     string[] p = liveTheme.Split('|');
-                    SetTheme(p[0], p[0] == Theme.CustomName && p.Length > 2 ? ColorTranslator.FromHtml(p[2]) : Theme.CustomColor, p.Length > 1 && p[1] == "matte");
+                    SetTheme(p[0], p.Length > 1 && p[1] == "matte");
                     if (open == "theme-after") ShowThemeMenu();
                 };
                 t.Start();
@@ -494,13 +534,14 @@ namespace MultiRobloxGrid
             {
                 var r = Dialog.Show(this, "Quit",
                     (live == 1 ? "1 game is" : live + " games are") + " still running. Close " + (live == 1 ? "it" : "them") + " too?",
-                    "Close games", "Cancel", "Keep them open");
+                    "Close games", "Cancel", "Keep them open", true);
                 if (r == DialogResult.Cancel) { e.Cancel = true; return; }
                 if (r == DialogResult.OK) CloseAll();
                 else ReleaseWindowsNow();
             }
             else ReleaseWindowsNow(); // closed by Windows / task manager: never leave games stuck borderless
             if (warmSignIn != null) { warmSignIn.Dispose(); warmSignIn = null; } // also deletes its browser profile
+            Catch(null);
             cts.Cancel();
             qSignal.Set();
             SaveSettings();
@@ -609,31 +650,33 @@ namespace MultiRobloxGrid
 
         void ShowAccountMenu(Account a, Point at)
         {
-            var m = Ui.Menu();
-            Ui.Item(m.Items, "Launch", () => LaunchAccounts(new List<Account> { a }));
-            Ui.Item(m.Items, "Sign in again", () => SignIn(a));
-            Ui.Item(m.Items, "Rename", () => RenameAccount(a));
-            Ui.Item(m.Items, "Copy username", () => Clipboard.SetText(a.Username));
-            Ui.Item(m.Items, "Open profile", () => OpenUrl("https://www.roblox.com/users/" + a.UserId + "/profile"));
-            m.Items.Add(new ToolStripSeparator());
-            Ui.Item(m.Items, "Remove", () => RemoveAccount(a));
+            var m = Menus.New();
+            Menus.Add(m.Items, Ui.GPlay, "Launch", () => LaunchAccounts(new List<Account> { a }));
+            Menus.Line(m.Items);
+            Menus.Add(m.Items, Ui.GPerson, "Sign in again", () => SignIn(a));
+            Menus.Add(m.Items, Menus.Rename, "Rename", () => RenameAccount(a));
+            Menus.Add(m.Items, Menus.Copy, "Copy username", () => Clipboard.SetText(a.Username));
+            Menus.Add(m.Items, Menus.Open, "Open profile", () => OpenUrl("https://www.roblox.com/users/" + a.UserId + "/profile"));
+            Menus.Line(m.Items);
+            Menus.AddDanger(m.Items, Menus.Trash, "Remove", () => RemoveAccount(a));
             m.Show(list, at);
         }
 
         void RemoveAccount(Account a)
         {
-            if (Dialog.Show(this, "Remove account", "Remove " + a.Username + " from this app? You can add it again any time.", "Remove", "Cancel") != DialogResult.OK) return;
+            if (Dialog.Show(this, "Remove account", "Remove " + a.Username + " from this app? You can add it again any time.", "Remove", "Cancel", null, true) != DialogResult.OK) return;
             accounts.Remove(a);
             list.Checked.Remove(a.UserId);
             AccountStore.SaveAccounts(accounts);
             list.SetItems(accounts);
             ForgetInGroups(a.UserId);
+            ForgetInSetups(a.UserId);
             UpdateCounts();
         }
 
         void RenameAccount(Account a)
         {
-            string s = Dialog.Ask(this, "Rename", "Name shown for @" + a.Username + " (leave empty to use their display name)", a.Alias ?? "");
+            string s = Dialog.Ask(this, "Rename", "The name shown for @" + a.Username + ". Leave it empty to use their display name.", a.Alias ?? "");
             if (s == null) return;
             a.Alias = s.Trim();
             AccountStore.SaveAccounts(accounts);
@@ -681,8 +724,9 @@ namespace MultiRobloxGrid
             statusBar.Invalidate();
         }
 
-        void Enqueue(Tile t)
+        void Enqueue(Tile t, bool rejoin = false)
         {
+            if (!rejoin) { t.Note = null; t.Rejoins.Clear(); t.Played = TimeSpan.Zero; }
             t.Status = "Waiting";
             t.Failed = false;
             t.WaitLeft = 0;
@@ -765,7 +809,8 @@ namespace MultiRobloxGrid
         static void StopGame(Tile t)
         {
             if (t.Alive) KillClient(t.Pid);
-            t.Hwnd = IntPtr.Zero; t.Attached = false; t.Pid = 0;
+            t.StopClock();
+            t.Hwnd = IntPtr.Zero; t.Attached = false; t.Pid = 0; t.Watch = null;
         }
 
         void WorkerLoop()
@@ -815,6 +860,7 @@ namespace MultiRobloxGrid
                             t.Force = false;
                             stop = BeginAttempt(false);
                         }
+                        Catch(t);
                         try { hwnd = Launcher.LaunchAndWait(t.Account, t.Target, IsClaimed, status, stop, out pid); }
                         catch (Launcher.TooManySignInsException) { if (!Forced(t)) { if (attempt >= 3) throw; continue; } } // wait a full gap, then go again
                         catch (Exception) { if (!Forced(t)) throw; }
@@ -827,24 +873,41 @@ namespace MultiRobloxGrid
                     if (t.IsDisposed && hwnd == IntPtr.Zero) continue; // its tile was closed while waiting
                     if (hwnd == IntPtr.Zero)
                     {
+                        Catch(null);
                         if (!cts.IsCancellationRequested) fail("Roblox took too long to open.");
                         continue;
                     }
+                    var caught = catcher; // by the time this runs, the next launch may have its own
                     UI(() =>
                     {
-                        if (t.IsDisposed) return;
+                        if (t.IsDisposed) { caught.Dispose(); return; }
                         grid.Attach(t, hwnd, pid);
+                        caught.Settle();
+                        if (t.Note != null) Flash(); // back in after a disconnect
+                        t.Note = null;
+                        t.Watch = new GameWatch(pid, t.Account.UserId);
                         list.Invalidate();
                         statusBar.Invalidate();
-                        SetStatus(t.Caption + " is in the game.");
+                        SetStatus(t.Caption + "'s game is open.");
                     });
                 }
                 catch (Exception ex)
                 {
+                    Catch(null);
                     fail(ex.Message);
                 }
                 finally { lock (qLock) current = null; UI(RefreshLine); }
             }
+        }
+
+        WindowCatcher catcher;
+
+        /// <summary>From now until its game is attached, a new game window goes straight to this tile (null = stop).</summary>
+        void Catch(Tile t)
+        {
+            var next = t == null ? null : new WindowCatcher(h => UI(() => grid.Place(t, h)));
+            var last = Interlocked.Exchange(ref catcher, next);
+            if (last != null) last.Dispose();
         }
 
         bool Forced(Tile t) { lock (qLock) return t.Force; }
@@ -871,6 +934,8 @@ namespace MultiRobloxGrid
 
         bool IsClaimed(IntPtr h)
         {
+            var c = catcher;
+            if (c != null && c.Blinking(h)) return true; // not just yet: it is picked up a moment later
             try { return (bool)Invoke((Func<bool>)(() => grid.Tiles.Any(t => t.Hwnd == h))); }
             catch (Exception) { return true; } // form is closing
         }
@@ -928,7 +993,7 @@ namespace MultiRobloxGrid
         /// <summary>The X on a tile: a running game asks first, so one stray click can't end it.</summary>
         void AskToClose(Tile t)
         {
-            if (t.Alive && Dialog.Show(this, "Close game", "Close the game " + t.Caption + " is playing?", "Close game", "Cancel") != DialogResult.OK) return;
+            if (t.Alive && Dialog.Show(this, "Close game", "Close the game " + t.Caption + " is playing?", "Close game", "Cancel", null, true) != DialogResult.OK) return;
             if (!t.IsDisposed) CloseClient(t);
         }
 
@@ -948,24 +1013,26 @@ namespace MultiRobloxGrid
 
         void ShowTileMenu(Tile t)
         {
-            var m = Ui.Menu();
-            Ui.Item(m.Items, grid.FocusedTile == t ? "Back to grid" : "Make bigger", () => grid.ToggleFocus(t));
-            if (fullBar != null) Ui.Item(m.Items, "Exit fullscreen", () => SetFullscreen(false));
-            else Ui.Item(m.Items, "Play fullscreen", () => { grid.FocusedTile = t; SetFullscreen(true); grid.Activate(t); });
+            var m = Menus.New();
+            bool big = grid.FocusedTile == t;
+            Menus.Add(m.Items, big ? Ui.GCollapse : Ui.GExpand, big ? "Back to grid" : "Make bigger", () => grid.ToggleFocus(t));
+            if (fullBar != null) Menus.Add(m.Items, Ui.GScreen, "Exit fullscreen", () => SetFullscreen(false));
+            else Menus.Add(m.Items, Ui.GScreen, "Play fullscreen", () => { grid.FocusedTile = t; SetFullscreen(true); grid.Activate(t); });
+            if (t.Alive)
+                Menus.Add(m.Items, Menus.Open, "Pop out to its own window", () => { grid.Detach(t, true); grid.RemoveTile(t); list.Invalidate(); });
+            if (t.Target != null) Menus.Line(m.Items);
             if (t.Account != null && t.Target != null)
             {
                 // not while it is already waiting or starting: that would open the same account twice
                 if (t.Alive || t.Failed || t.Status == "Closed")
-                    Ui.Item(m.Items, "Rejoin", () => { StopGame(t); Enqueue(t); });
-                Ui.Item(m.Items, "Force launch (skip the wait)", () => ForceLaunch(t));
+                    Menus.Add(m.Items, Ui.GRefresh, "Rejoin", () => { StopGame(t); Enqueue(t); });
+                Menus.Add(m.Items, Menus.Bolt, "Force launch", () => ForceLaunch(t)).Value = "Skip the wait";
             }
             if (t.Target != null)
-                Ui.Item(m.Items, "Copy game link", () => Clipboard.SetText(GameLink(t.Target)));
-            m.Items.Add(new ToolStripSeparator());
-            if (t.Alive)
-                Ui.Item(m.Items, "Pop out (keep playing in its own window)", () => { grid.Detach(t, true); grid.RemoveTile(t); list.Invalidate(); });
-            Ui.Item(m.Items, t.Alive ? "Close game" : "Remove", () => CloseClient(t));
-            m.Show(t.BtnMenu, new Point(t.BtnMenu.Width - m.PreferredSize.Width, t.BtnMenu.Height + Ui.S(2)));
+                Menus.Add(m.Items, Menus.Link, "Copy game link", () => Clipboard.SetText(GameLink(t.Target)));
+            Menus.Line(m.Items);
+            Menus.AddDanger(m.Items, Ui.GClose, t.Alive ? "Close game" : "Remove", () => CloseClient(t));
+            Menus.Below(m, t.BtnMenu, 6);
         }
 
         static string GameLink(JoinTarget t)
@@ -976,89 +1043,62 @@ namespace MultiRobloxGrid
             return url;
         }
 
+        void SetLayout(string key)
+        {
+            if (!Layouts.Contains(key)) key = "Auto";
+            if (grid.LayoutMode != key) grid.Soften();
+            grid.LayoutMode = key;
+            settings.Layout = key;
+            grid.Relayout();
+            SaveSettings();
+            RefreshSetups();
+        }
+
         void ShowLayoutMenu()
         {
-            var m = Ui.Menu();
+            var m = Menus.New();
             foreach (string l in Layouts)
             {
                 string key = l;
-                Ui.Item(m.Items, l == "Auto" ? "Auto (fits the window)" : l.Replace(" x ", " \u00D7 "), () =>
-                {
-                    grid.LayoutMode = key;
-                    settings.Layout = key;
-                    grid.Relayout();
-                    SaveSettings();
-                }, grid.LayoutMode == l);
+                var it = Menus.Add(m.Items, Ui.GGrid, l == "Auto" ? "Automatic" : l.Replace(" x ", " \u00D7 "), () => SetLayout(key), grid.LayoutMode == l);
+                if (l == "Auto") { it.Value = "Fits the window"; it.Cells = new Size(2, 2); Menus.Line(m.Items); continue; }
+                it.Cells = new Size(l[0] - '0', l[4] - '0');
+                int n = it.Cells.Width * it.Cells.Height;
+                it.Value = n == 1 ? "1 game" : n + " games";
             }
-            m.Show(layoutBtn, new Point(layoutBtn.Width - m.PreferredSize.Width, layoutBtn.Height + Ui.S(4)));
+            Menus.Below(m, layoutBtn, MenuGap);
         }
 
-        /// <summary>Theme popup: a row of color circles (last one = any color) and the Matte finish switch.</summary>
+        const int MenuGap = 12; // clears the bottom of the top bar's buttons
+
+        /// <summary>Theme popup: a row of color circles, the Matte finish switch and the Playing glow switch.</summary>
         void ShowThemeMenu()
         {
-            var picker = new ThemePicker();
+            var picker = new ThemePicker { Glow = settings.PlayingGlow };
             var host = new ToolStripControlHost(picker) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = picker.Size };
-            var m = new ToolStripDropDown { Renderer = new DarkMenuRenderer(), Padding = new Padding(1), BackColor = Ui.Raised };
+            var m = new ToolStripDropDown { Padding = new Padding(1) };
+            Menus.Style(m);
             m.Items.Add(host);
-            picker.Picked = (name, c, matte) => { SetTheme(name, c, matte); m.BackColor = Ui.Raised; };
-            picker.PickCustom = () => { m.Close(); PickCustomColor(); };
-            m.Closed += delegate { BeginInvoke((Action)(() => m.Dispose())); };
-            m.Show(themeBtn, new Point(themeBtn.Width - m.PreferredSize.Width, themeBtn.Height + Ui.S(4)));
+            picker.Picked = (name, matte) => { SetTheme(name, matte); m.BackColor = Ui.Raised; Menus.Round(m.Handle); };
+            picker.GlowPicked = on => { settings.PlayingGlow = list.Glow = on; SaveSettings(); };
+            themeMenu = m;
+            m.Closed += delegate { themeMenu = null; BeginInvoke((Action)(() => m.Dispose())); };
+            Menus.Below(m, themeBtn, MenuGap);
         }
 
-        void PickCustomColor()
-        {
-            using (var d = new ColorDialog { FullOpen = true, Color = Theme.CustomColor, AnyColor = true })
-                if (d.ShowDialog(this) == DialogResult.OK) SetTheme(Theme.CustomName, d.Color, Theme.Matte);
-        }
+        ToolStripDropDown themeMenu; // while it is open
 
-        void SetTheme(string name, Color custom, bool matte)
+        void SetTheme(string name, bool matte)
         {
-            Theme.Apply(name, custom, matte);
+            // every window that shows keeps its old colors on top for a moment, and those fade
+            foreach (Form f in Application.OpenForms) if (f.Visible && f is BaseForm) Ghost.Blend(f.Handle, 260);
+            if (themeMenu != null) Ghost.Blend(themeMenu.Handle, 260);
+            Theme.Apply(name, matte);
             settings.Theme = Theme.Current;
-            settings.ThemeColor = Theme.CustomColor.ToArgb();
             settings.Matte = Theme.Matte;
             SaveSettings();
             // the pre-loaded sign-in page was trimmed with the old background color: load a fresh one
             if (warmSignIn != null) { warmSignIn.Dispose(); warmSignIn = null; WarmUpSignIn(800); }
-        }
-
-        void ShowSettingsMenu()
-        {
-            var m = Ui.Menu();
-            var mode = Ui.Item(m.Items, "Window mode", null);
-            Ui.Item(mode.DropDownItems, "Overlay (recommended)", () => SetMode(false), !grid.Embedded);
-            Ui.Item(mode.DropDownItems, "Embedded", () => SetMode(true), grid.Embedded);
-            StyleDropDown(mode);
-            var wait = Ui.Item(m.Items, "Time between launches", null);
-            foreach (int d in Delays)
-            {
-                int sec = d;
-                Ui.Item(wait.DropDownItems, d == 0 ? "Automatic (about a minute)" : d + " seconds", () => { settings.LaunchDelaySeconds = sec; SaveSettings(); }, settings.LaunchDelaySeconds == d);
-            }
-            StyleDropDown(wait);
-            m.Items.Add(new ToolStripSeparator());
-            Ui.Item(m.Items, "Bring in open Roblox windows", () => AdoptRunning("RobloxPlayerBeta", "WINDOWSCLIENT"));
-            Ui.Item(m.Items, "Pop out all windows", ReleaseAll, false, grid.Tiles.Count > 0);
-            Ui.Item(m.Items, "Close all games", () =>
-            {
-                if (Dialog.Show(this, "Close all games", "Close every game in the grid?", "Close all", "Cancel") == DialogResult.OK) CloseAll();
-            }, false, grid.Tiles.Count > 0);
-            m.Items.Add(new ToolStripSeparator());
-            Ui.Item(m.Items, "Enable Multi Instance", () => ArmSingleton(true));
-            Ui.Item(m.Items, "Keyboard shortcuts", ShowShortcuts);
-            Ui.Item(m.Items, "Show walkthrough", ShowTour, false, grid.Tiles.Count == 0); // games would cover it
-            Ui.Item(m.Items, "Open data folder", () => OpenUrl(AccountStore.Dir));
-            m.Show(settingsBtn, new Point(settingsBtn.Width - m.PreferredSize.Width, settingsBtn.Height + Ui.S(4)));
-        }
-
-        static void StyleDropDown(ToolStripMenuItem item)
-        {
-            var dd = (ToolStripDropDownMenu)item.DropDown;
-            dd.Renderer = new DarkMenuRenderer();
-            dd.ShowImageMargin = false;
-            dd.ShowCheckMargin = true;
-            dd.BackColor = Ui.Raised;
         }
 
         void SetMode(bool embedded)
@@ -1079,11 +1119,11 @@ namespace MultiRobloxGrid
             {
                 new Tour.Step("Welcome to " + Brand.Name, "Play several Roblox accounts at once, side by side in one window. Here's a quick look around."),
                 new Tour.Step("Add your accounts", "Click Add and sign in on Roblox's own page. Do this once for each account. Your password only goes to Roblox.", addBtn),
-                new Tour.Step("Pick who's playing", "Tick the accounts you want to use. Double-click one to launch just that account, or right-click it for more. With two or more accounts, New group saves the ticked ones as a one-click set.", groupBar.Visible ? new Control[] { groupBar, list } : new Control[] { list }),
+                new Tour.Step("Pick who's playing", "Tick the accounts you want to use. Double-click one to launch just that account, or right-click it for more. With two or more accounts, New under Groups saves the ticked ones as a one-click set.", groupBar.Visible ? new Control[] { groupBar, list } : new Control[] { list }),
                 new Tour.Step("Choose a game", "Click here to paste a Roblox game link. Save the games you like and they show up as pictures below. To put everyone in the same server, add a server ID too.", gameBtn),
-                new Tour.Step("Launch", "Games open one at a time, about a minute apart. That's as fast as Roblox lets accounts sign in.", launchBtn),
+                new Tour.Step("Launch", "Games open one at a time, about a minute apart. That's as fast as Roblox lets accounts sign in. To do it all in one click next time, save the accounts, game and layout as a setup.", launchBtn),
                 new Tour.Step("Play", "Each game gets its own tile here. Click one to play it. While a game waits its turn, Force launch starts it right away. The three dots have more.", grid),
-                new Tour.Step("Make it yours", "Change the colors, grid layout and settings, or go fullscreen with Ctrl+Alt+F. You can replay this from the gear icon.", themeBtn, layoutBtn, fullBtn, settingsBtn),
+                new Tour.Step("Make it yours", "Change the colors, grid layout and settings, or go fullscreen with Ctrl+Alt+F. You can replay this from the gear icon, under Help.", themeBtn, layoutBtn, fullBtn, settingsBtn),
             },
             () =>
             {
@@ -1095,11 +1135,11 @@ namespace MultiRobloxGrid
             tour.Open(this);
         }
 
-        void ShowShortcuts()
+        void ShowShortcuts(IWin32Window owner)
         {
-            Dialog.Shortcuts(this, new[]
+            Dialog.Shortcuts(owner, new[]
             {
-                new[] { "Ctrl + Alt + 1-9", "Make that game bigger" },
+                new[] { "Ctrl + Alt + 1-9", "Make a game bigger" },
                 new[] { "Ctrl + Alt + \u2192", "Next game" },
                 new[] { "Ctrl + Alt + \u2190", "Previous game" },
                 new[] { "Ctrl + Alt + G", "Back to the grid" },

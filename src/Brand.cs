@@ -102,6 +102,64 @@ namespace MultiRobloxGrid
             g.PixelOffsetMode = oldOffset;
         }
 
+        /// <summary>One soft light of a backdrop.</summary>
+        public struct Light
+        {
+            public float X, Y, Radius;
+            public Color Color;
+            public Light(float x, float y, float radius, Color color) { X = x; Y = y; Radius = radius; Color = color; }
+        }
+
+        static readonly float[] Falloff = MakeFalloff(); // by squared distance
+
+        static float[] MakeFalloff()
+        {
+            var f = new float[4097];
+            for (int i = 0; i < f.Length; i++) f[i] = (float)Math.Pow(1 - Math.Sqrt(i / 4096.0), 2.2);
+            return f;
+        }
+
+        /// <summary>
+        /// Fills a whole backdrop: the plain color with soft lights over it, worked out for every pixel. These dark
+        /// shades are only a few steps apart, so a fine fixed grain (less than one step) hides the edges between them.
+        /// </summary>
+        public static void FillBackdrop(Bitmap bmp, Color back, params Light[] lights)
+        {
+            int w = bmp.Width, h = bmp.Height;
+            if (Matte) lights = new Light[0];
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                int plain = back.ToArgb();
+                System.Threading.Tasks.Parallel.For(0, h, () => new int[w], (y, state, row) =>
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        float r = back.R, g = back.G, b = back.B;
+                        bool lit = false;
+                        foreach (var l in lights)
+                        {
+                            float dx = (x + 0.5f - l.X) / l.Radius, dy = (y + 0.5f - l.Y) / l.Radius, d = dx * dx + dy * dy;
+                            if (d >= 1) continue;
+                            float at = d * 4096;
+                            int i = (int)at;
+                            float k = l.Color.A / 255f * (Falloff[i] + (Falloff[i + 1] - Falloff[i]) * (at - i));
+                            r += (l.Color.R - r) * k; g += (l.Color.G - g) * k; b += (l.Color.B - b) * k;
+                            lit = true;
+                        }
+                        if (!lit) { row[x] = plain; continue; }
+                        double n = 0.06711056 * x + 0.00583715 * y;
+                        n = 52.9829189 * (n - Math.Floor(n));
+                        float grain = (float)(n - Math.Floor(n)); // 0..1
+                        row[x] = 255 << 24 | Math.Min(255, (int)(r + grain)) << 16 | Math.Min(255, (int)(g + grain)) << 8 | Math.Min(255, (int)(b + grain));
+                    }
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), w);
+                    return row;
+                }, row => { });
+            }
+            finally { bmp.UnlockBits(data); }
+        }
+
         /// <summary>Scattered stars, a few of them four-pointed sparkles. Same seed = same sky.</summary>
         public static void DrawStars(Graphics g, Rectangle area, int seed, float density = 1f, float scale = 1f)
         {

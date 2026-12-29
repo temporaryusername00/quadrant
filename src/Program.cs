@@ -21,7 +21,7 @@ namespace MultiRobloxGrid
                 SetForegroundWindow(p.MainWindowHandle);
                 return;
             }
-            MessageBox.Show(Brand.Name + " is already open.", Brand.Name);
+            Dialog.Show(null, Brand.Name + " is already open", "Look for it in the taskbar.");
         }
 
         /// <summary>The WebView2 files sit in lib\ so the exe is the only thing to click in the app's folder.</summary>
@@ -33,8 +33,8 @@ namespace MultiRobloxGrid
             foreach (string f in new[] { "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
             {
                 if (System.IO.File.Exists(System.IO.Path.Combine(LibDir, f))) continue;
-                MessageBox.Show("Some of Quadrant's files are missing.\n\nUnzip the whole download first, and keep the \"lib\" folder next to Quadrant.exe.",
-                    "Quadrant", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Ui.Init();
+                Dialog.Show(null, "Some files are missing", "Unzip the whole download first, and keep the \"lib\" folder next to Quadrant.exe.");
                 return;
             }
 #pragma warning disable 618 // the simple way to add a probing folder without shipping a .config file next to the exe
@@ -52,7 +52,8 @@ namespace MultiRobloxGrid
             catch { try { Native.SetProcessDPIAware(); } catch { } }
             Ui.Init();
             var saved = AccountStore.LoadSettings();
-            Theme.Apply(saved.Theme, System.Drawing.Color.FromArgb(saved.ThemeColor), saved.Matte);
+            Theme.Apply(saved.Theme, saved.Matte);
+            Ui.Motion = saved.Animations ?? Native.WindowsAnimates();
             SignInDialog.CleanupStaleProfiles();
 
             bool createdNew;

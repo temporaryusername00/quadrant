@@ -104,6 +104,14 @@ namespace MultiRobloxGrid
             return ticket;
         }
 
+        /// <summary>Whether Roblox can be reached right now.</summary>
+        public static bool Online()
+        {
+            string test = Environment.GetEnvironmentVariable("MRG_TEST_OFFLINE"); // test aid: offline while this file exists
+            if (!string.IsNullOrEmpty(test)) return !File.Exists(test);
+            return GetLatestClientVersion() != null;
+        }
+
         /// <summary>Latest live Windows client version, e.g. "version-abc123". Null if unknown.</summary>
         public static string GetLatestClientVersion()
         {

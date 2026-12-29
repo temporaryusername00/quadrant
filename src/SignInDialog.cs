@@ -45,11 +45,12 @@ namespace MultiRobloxGrid
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
 
         static readonly Size WebSize = new Size(440, 640);   // logical px; scaled below
-        static readonly Size CookieSize = new Size(400, 420);
+        static readonly Size CookieSize = new Size(400, 338);
 
         public SignInDialog(string username)
         {
             ExpectedUser = username;
+            Soft = true;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = false;
@@ -111,31 +112,33 @@ namespace MultiRobloxGrid
 
         void BuildCookie()
         {
-            int x = Ui.S(28), w = Ui.S(CookieSize.Width - 56), y = Ui.S(24);
-            cookiePage.Controls.Add(Lbl("Add with a cookie", Ui.Title, Ui.Text, x, y, w));
-            y += Ui.S(32);
+            int x = Ui.S(28), w = Ui.S(CookieSize.Width - 56), y = Ui.S(14), tx = x - Ui.S(3); // text starts where the boxes do
+            cookiePage.Controls.Add(Lbl("Add with a cookie", Ui.Title, Ui.Text, tx, y, w));
+            y += Ui.S(34);
             cookiePage.Controls.Add(new Label
             {
-                Text = "In a browser where you're signed in, open DevTools (F12) > Application > Cookies > roblox.com and copy the value of .ROBLOSECURITY.",
-                Font = Ui.Body, ForeColor = Ui.Muted, Location = new Point(x, y), Size = new Size(w, Ui.S(60))
+                Text = "1.  Sign in to roblox.com in your browser and press F12\n2.  Open Application, then Cookies, then roblox.com\n3.  Copy the value of .ROBLOSECURITY",
+                Font = Ui.Body, ForeColor = Ui.Muted, Location = new Point(tx, y), Size = new Size(w + Ui.S(6), Ui.S(66))
             });
-            y += Ui.S(72);
-            cookiePage.Controls.Add(Lbl(".ROBLOSECURITY", Ui.Small, Ui.Muted, x, y, w));
+            y += Ui.S(80);
+            cookiePage.Controls.Add(Lbl("Cookie value", Ui.Small, Ui.Muted, tx, y, w));
             cookieBox.SetBounds(x, y + Ui.S(20), w, Ui.S(36));
             cookieBox.Password = true;
             cookiePage.Controls.Add(cookieBox);
-            y += Ui.S(74);
+            y += Ui.S(60);
+            cookieStatus.SetBounds(tx, y, w, Ui.S(34));
+            cookieStatus.Text = "It works like a password: never share it with anyone.";
+            y += Ui.S(42);
             cookieBtn.SetBounds(x, y, w, Ui.S(38));
             cookieBtn.Font = Ui.BodyBold;
             cookieBtn.Click += delegate { AddFromCookie(); };
             cookiePage.Controls.Add(cookieBtn);
-            y += Ui.S(46);
-            cookieStatus.SetBounds(x, y, w, Ui.S(40));
+
             cookieStatus.Font = Ui.Small;
             cookieStatus.ForeColor = Ui.Muted;
             cookiePage.Controls.Add(cookieStatus);
             var back = new FlatButton("Back to Roblox sign-in", ButtonKind.Ghost) { Glyph = Ui.GBack };
-            back.Bounds = new Rectangle(x - Ui.S(8), Ui.S(CookieSize.Height) - Ui.S(52), Ui.S(190), Ui.S(32));
+            back.Bounds = new Rectangle(x - Ui.S(8), y + Ui.S(52), Ui.S(190), Ui.S(32));
             back.Click += delegate { ShowPage(webPage); };
             cookiePage.Controls.Add(back);
             cookieLoading.SetText("Adding your account", "Checking the cookie with Roblox");
@@ -281,6 +284,7 @@ namespace MultiRobloxGrid
         void RevealPage()
         {
             if (!loading.Visible) return;
+            Ghost.Blend(loading, 200);
             loading.Visible = false;
             web.Focus();
             Mark("page revealed");

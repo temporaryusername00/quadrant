@@ -26,7 +26,8 @@ namespace MultiRobloxGrid
 
         readonly List<Step> steps;
         readonly Action finished;
-        readonly Timer timer = new Timer { Interval = 15 };
+        readonly FrameTimer timer;
+        readonly Levels heat;               // the button under the mouse
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         Bitmap under;                       // the window without the walkthrough
         int index;
@@ -44,7 +45,9 @@ namespace MultiRobloxGrid
                      ControlStyles.Opaque | ControlStyles.Selectable, true);
             TabStop = true;
             AccessibleName = "Walkthrough";
-            timer.Tick += delegate { Animate(); };
+            heat = new Levels(this);
+            timer = new FrameTimer(this);
+            timer.Tick += Animate;
         }
 
         public void Open(Form form)
@@ -58,7 +61,7 @@ namespace MultiRobloxGrid
             hole = holeFrom = holeTo = HoleFor(steps[0]);
             card = cardFrom = cardTo = CardFor(steps[0], holeTo);
             slideStart = -SlideMs;
-            fadeStart = clock.ElapsedMilliseconds;
+            fadeStart = FromNow(FadeMs);
             Describe();
             timer.Start();
         }
@@ -116,7 +119,7 @@ namespace MultiRobloxGrid
             // to or from a step without a highlight: grow out of / shrink into the middle of the other one
             if (holeFrom.IsEmpty && !holeTo.IsEmpty) holeFrom = Middle(holeTo);
             if (holeTo.IsEmpty && !holeFrom.IsEmpty) holeTo = Middle(holeFrom);
-            slideStart = clock.ElapsedMilliseconds;
+            slideStart = FromNow(SlideMs);
             Describe();
             timer.Start();
         }
@@ -125,9 +128,12 @@ namespace MultiRobloxGrid
         {
             if (closing) return;
             closing = true;
-            fadeStart = clock.ElapsedMilliseconds;
+            fadeStart = FromNow(FadeMs);
             timer.Start();
         }
+
+        /// <summary>When a movement of this length starts: now, or so long ago that it is already done if animations are off.</summary>
+        long FromNow(int ms) { return clock.ElapsedMilliseconds - (Ui.Motion ? 0 : ms); }
 
         void Describe() { AccessibleDescription = steps[index].Title + ". " + steps[index].Text; }
 
@@ -140,11 +146,11 @@ namespace MultiRobloxGrid
             return new RectangleF(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Width + (b.Width - a.Width) * t, a.Height + (b.Height - a.Height) * t);
         }
 
-        float SlideProgress { get { return Math.Min(1f, (clock.ElapsedMilliseconds - slideStart) / (float)SlideMs); } }
+        float SlideProgress { get { return Math.Min(1f, (float)(clock.Elapsed.TotalMilliseconds - slideStart) / SlideMs); } }
 
         void Animate()
         {
-            float f = Math.Min(1f, (clock.ElapsedMilliseconds - fadeStart) / (float)FadeMs);
+            float f = Math.Min(1f, (float)(clock.Elapsed.TotalMilliseconds - fadeStart) / FadeMs);
             fade = closing ? 1 - f : f;
             if (closing && f >= 1)
             {
@@ -323,15 +329,16 @@ namespace MultiRobloxGrid
             }
 
             using (var path = Ui.Round(next, Ui.Sf(6)))
-            using (var b = new SolidBrush(Brand.Mix(Ui.Raised, hot == 1 ? Brand.Mix(Ui.Accent, Color.White, 0.1f) : Ui.Accent, show))) g.FillPath(b, path);
+            using (var b = new SolidBrush(Brand.Mix(Ui.Raised, Brand.Mix(Ui.Accent, Color.White, 0.1f * heat.Of(1, hot == 1)), show))) g.FillPath(b, path);
             Ui.DrawText(g, NextText, Ui.BodyBold, Brand.Mix(Ui.Accent, Ui.OnAccent, show), next, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
             var skip = SkipRect;
             if (skip.IsEmpty) return;
-            if (hot == 2)
+            float over = heat.Of(2, hot == 2);
+            if (over > 0)
                 using (var path = Ui.Round(skip, Ui.Sf(6)))
-                using (var b = new SolidBrush(Ui.Hover)) g.FillPath(b, path);
-            Ui.DrawText(g, "Skip", Ui.Body, Brand.Mix(Ui.Raised, hot == 2 ? Ui.Text : Ui.Muted, show), skip, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                using (var b = new SolidBrush(Brand.Mix(Ui.Raised, Ui.Hover, over))) g.FillPath(b, path);
+            Ui.DrawText(g, "Skip", Ui.Body, Brand.Mix(Ui.Raised, Brand.Mix(Ui.Muted, Ui.Text, over), show), skip, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 }

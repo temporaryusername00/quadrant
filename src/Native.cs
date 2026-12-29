@@ -67,6 +67,19 @@ namespace MultiRobloxGrid
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        /// <summary>Returns right after the desktop has drawn its next frame.</summary>
+        [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int mode, byte[] devmode);
+
+        /// <summary>Refresh rate of a screen ("\\.\DISPLAY1"), 60 if Windows doesn't say.</summary>
+        public static int RefreshRate(string device)
+        {
+            var dm = new byte[220];                       // DEVMODEW
+            BitConverter.GetBytes((short)220).CopyTo(dm, 68); // dmSize
+            int hz = EnumDisplaySettingsW(device, -1, dm) ? BitConverter.ToInt32(dm, 184) : 0; // dmDisplayFrequency
+            return hz > 1 ? hz : 60;
+        }
+
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
 
@@ -165,6 +178,77 @@ namespace MultiRobloxGrid
             return list;
         }
 
+        [StructLayout(LayoutKind.Sequential)] struct FLASHWINFO { public int Size; public IntPtr Window; public uint Flags, Count, Speed; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO f);
+
+        /// <summary>Flashes the window's taskbar icon until the window comes to the front. False = stop now.</summary>
+        public static void FlashTaskbar(IntPtr h, bool on)
+        {
+            var f = new FLASHWINFO { Window = h, Flags = on ? 2u | 12u : 0 }; // tray, until it is in front
+            f.Size = Marshal.SizeOf(f);
+            FlashWindowEx(ref f);
+        }
+
+        public const long WS_EX_LAYERED = 0x00080000L;
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+
+        /// <summary>How solid a window is: 0 can't be seen, 1 is normal (and costs nothing again).</summary>
+        public static void SetSolid(IntPtr h, float solid)
+        {
+            long ex = GetLong(h, GWL_EXSTYLE);
+            if (solid >= 1)
+            {
+                if ((ex & WS_EX_LAYERED) == 0) return;
+                SetLayeredWindowAttributes(h, 0, 255, 2);
+                SetLong(h, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+                return;
+            }
+            if ((ex & WS_EX_LAYERED) == 0) SetLong(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(h, 0, (byte)Math.Max(0, (int)(solid * 255)), 2);
+        }
+
+        [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr r, IntPtr region, uint flags);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
+
+        /// <summary>Like SetSolid, for windows of our own: they keep the ability to fade.</summary>
+        public static void SetAlpha(IntPtr h, float a)
+        {
+            long ex = GetLong(h, GWL_EXSTYLE);
+            if ((ex & WS_EX_LAYERED) == 0) SetLong(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(h, 0, (byte)Math.Max(0, Math.Min(255, (int)(a * 255))), 2);
+        }
+
+        public static float AlphaOf(IntPtr h)
+        {
+            uint key, flags;
+            byte a;
+            if ((GetLong(h, GWL_EXSTYLE) & WS_EX_LAYERED) == 0 || !GetLayeredWindowAttributes(h, out key, out a, out flags) || (flags & 2) == 0) return 1;
+            return a / 255f;
+        }
+
+        /// <summary>Without the effect Windows itself gives windows that open and close.</summary>
+        public static void NoTransitions(IntPtr h) { int on = 1; DwmSetWindowAttribute(h, 3, ref on, 4); }
+
+        /// <summary>Paints the window and everything in it right away, if it needs it.</summary>
+        public static void PaintNow(IntPtr h) { RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, 0x100 | 0x80); } // UPDATENOW, ALLCHILDREN
+
+        /// <summary>The part of a window that can be seen, on the screen.</summary>
+        public static System.Drawing.Rectangle FrameOf(IntPtr h)
+        {
+            RECT r;
+            if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r);
+            return System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        }
+
+        /// <summary>Moves a window up or down a little.</summary>
+        public static void Nudge(IntPtr h, int dy)
+        {
+            RECT r;
+            if (dy != 0 && GetWindowRect(h, out r)) SetWindowPos(h, IntPtr.Zero, r.Left, r.Top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+
         /// <summary>Moves/resizes `h` to `target` (parent-relative for child windows) unless its screen rect already equals `screen`.</summary>
         public static void MoveWindowIfNeeded(IntPtr h, System.Drawing.Rectangle target, System.Drawing.Rectangle screen)
         {
@@ -175,10 +259,19 @@ namespace MultiRobloxGrid
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
         }
 
-        /// <summary>Reliably gives a window keyboard focus, working around the foreground lock.</summary>
         /// <summary>Test switch (MRG_TEST_NOFOCUS=1): never take focus from whatever the user is doing.</summary>
         public static readonly bool NoFocusSteal = Environment.GetEnvironmentVariable("MRG_TEST_NOFOCUS") == "1";
 
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint p, out int value, uint f);
+
+        /// <summary>Windows' own "Animation effects" setting.</summary>
+        public static bool WindowsAnimates()
+        {
+            int on;
+            return !SystemParametersInfo(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out on, 0) || on != 0;
+        }
+
+        /// <summary>Reliably gives a window keyboard focus, working around the foreground lock.</summary>
         public static void ForceForeground(IntPtr h)
         {
             if (NoFocusSteal) return;

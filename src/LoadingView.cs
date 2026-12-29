@@ -13,7 +13,7 @@ namespace MultiRobloxGrid
     /// </summary>
     internal class LoadingView : Control
     {
-        readonly Timer timer = new Timer { Interval = 15 };
+        readonly FrameTimer timer;
         readonly Stopwatch clock = Stopwatch.StartNew();
         Bitmap backdrop;
         Rectangle dotsRect;
@@ -29,6 +29,7 @@ namespace MultiRobloxGrid
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
             BackColor = Ui.Bg;
             Theme.Changed += OnThemeChanged;
+            timer = new FrameTimer(this);
             timer.Tick += delegate
             {
                 if (!Visible || !IsHandleCreated) { timer.Stop(); return; }
@@ -78,7 +79,7 @@ namespace MultiRobloxGrid
             backdrop = new Bitmap(Math.Max(1, r.Width), Math.Max(1, r.Height));
             using (var g = Graphics.FromImage(backdrop))
             {
-                g.Clear(Ui.Bg);
+                Brand.FillBackdrop(backdrop, Ui.Bg, new Brand.Light(backdrop.Width / 2f, backdrop.Height / 2f, Ui.S(130), Color.FromArgb(34, Ui.Accent))); // soft light behind it
                 Ui.Smooth(g);
                 Brand.DrawStars(g, r, 99, 0.7f, Ui.Sf(1));
 
@@ -86,7 +87,7 @@ namespace MultiRobloxGrid
                 int detailH = TextRenderer.MeasureText(g, "Ag", Ui.Body).Height;
                 int block = titleH + Ui.S(6) + detailH + Ui.S(22) + Lift + Dot;
                 int y = (r.Height - block) / 2 - Ui.S(8);
-                Brand.DrawGlow(g, new PointF(r.Width / 2f, r.Height / 2f), Ui.S(130), Color.FromArgb(34, Ui.Accent)); // soft light behind it
+
                 Ui.DrawText(g, title, Ui.Title, Ui.Text, new Rectangle(0, y, r.Width, titleH), TextFormatFlags.HorizontalCenter);
                 y += titleH + Ui.S(6);
                 Ui.DrawText(g, detail, Ui.Body, Ui.Muted, new Rectangle(0, y, r.Width, detailH), TextFormatFlags.HorizontalCenter);

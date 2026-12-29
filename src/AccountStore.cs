@@ -44,6 +44,16 @@ namespace MultiRobloxGrid
         public List<long> Accounts { get; set; }
     }
 
+    /// <summary>Accounts, the game and server they play and the grid layout, saved together.</summary>
+    public class SavedSetup
+    {
+        public string Name { get; set; }
+        public List<long> Accounts { get; set; }
+        public string Game { get; set; }        // a link or place ID, like Settings.LastPlace
+        public string Server { get; set; }
+        public string Layout { get; set; }
+    }
+
     public class Settings
     {
         public string LastPlace { get; set; }
@@ -54,18 +64,28 @@ namespace MultiRobloxGrid
         public List<long> Selected { get; set; }
         /// <summary>Last window placement: "x,y,width,height,maximized".</summary>
         public string Window { get; set; }
-        /// <summary>Theme name (Violet, Ocean, ... or Custom), its custom color (ARGB) and the matte finish.</summary>
+        /// <summary>Theme name (see Theme.Presets), the matte finish, and the moving outline around playing accounts.</summary>
         public string Theme { get; set; }
-        public int ThemeColor { get; set; }
         public bool Matte { get; set; }
+        public bool PlayingGlow { get; set; }
         /// <summary>The first-launch walkthrough was finished or skipped (null = settings from before it existed).</summary>
         public bool? TourSeen { get; set; }
         public List<SavedGame> SavedGames { get; set; }
+        /// <summary>Show SavedGames in the order they are stored in, instead of last played first.</summary>
+        public bool OwnGameOrder { get; set; }
         public List<AccountGroup> Groups { get; set; }
+        public List<SavedSetup> Setups { get; set; }
+        /// <summary>Go back into the game after a lost connection, a server shutdown or a crash.</summary>
+        public bool AutoRejoin { get; set; }
+        /// <summary>Fades, slides and the moving glow (null = not chosen: do what Windows does).</summary>
+        public bool? Animations { get; set; }
+        /// <summary>Flash the taskbar icon when an account disconnects or is back in its game.</summary>
+        public bool FlashTaskbar { get; set; }
         public Settings()
         {
-            Layout = "Auto"; LaunchDelaySeconds = 0; Theme = "Violet";
-            SavedGames = new List<SavedGame>(); Groups = new List<AccountGroup>();
+            AutoRejoin = true; PlayingGlow = true; FlashTaskbar = true;
+            Layout = "Auto"; LaunchDelaySeconds = 0; Theme = MultiRobloxGrid.Theme.Default;
+            SavedGames = new List<SavedGame>(); Groups = new List<AccountGroup>(); Setups = new List<SavedSetup>();
         }
     }
 
@@ -129,11 +149,21 @@ namespace MultiRobloxGrid
                     // tolerate a hand-edited file
                     s.SavedGames = (s.SavedGames ?? new List<SavedGame>()).FindAll(g => g != null && g.PlaceId > 0 && !string.IsNullOrEmpty(g.Name));
                     s.Groups = (s.Groups ?? new List<AccountGroup>()).FindAll(g => g != null && g.Accounts != null && !string.IsNullOrEmpty(g.Name));
+                    s.Setups = (s.Setups ?? new List<SavedSetup>()).FindAll(IsWhole);
                     return s;
                 }
             }
             catch { }
             return new Settings { TourSeen = false };
+        }
+
+        static bool IsWhole(SavedSetup s)
+        {
+            if (s == null || s.Accounts == null || string.IsNullOrEmpty(s.Name)) return false;
+            try { JoinTarget.Parse(s.Game, s.Server); }
+            catch (Exception) { return false; }
+            if (string.IsNullOrEmpty(s.Layout)) s.Layout = "Auto";
+            return true;
         }
 
         public static void SaveSettings(Settings s)

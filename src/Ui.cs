@@ -38,6 +38,9 @@ namespace MultiRobloxGrid
 
         public static string Hex(Color c) { return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2"); }
 
+        /// <summary>Whether things may fade and slide (the Animations setting).</summary>
+        public static bool Motion = true;
+
         static float scale = 1f;
         public static void Init()
         {
@@ -128,7 +131,8 @@ namespace MultiRobloxGrid
         {
             int on = 1;
             DwmSetWindowAttribute(f.Handle, 20, ref on, 4);           // immersive dark mode
-            int cap = ColorRef(Bg), txt = ColorRef(Text), border = ColorRef(Bg);
+            var b = f as BaseForm;
+            int cap = ColorRef(Bg), txt = ColorRef(b != null && b.QuietTitle ? Bg : Text), border = ColorRef(f.MaximizeBox ? Bg : LineStrong);
             DwmSetWindowAttribute(f.Handle, 35, ref cap, 4);          // caption color
             DwmSetWindowAttribute(f.Handle, 36, ref txt, 4);          // caption text color
             DwmSetWindowAttribute(f.Handle, 34, ref border, 4);       // border color
@@ -139,34 +143,18 @@ namespace MultiRobloxGrid
             if (c.IsHandleCreated) SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
             else c.HandleCreated += delegate { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); };
         }
-
-        public static ContextMenuStrip Menu()
-        {
-            var m = new ContextMenuStrip
-            {
-                Renderer = new DarkMenuRenderer(),
-                ShowImageMargin = false,
-                ShowCheckMargin = true,
-                Font = Body,
-                BackColor = Raised,
-                ForeColor = Text,
-                Padding = new Padding(0, S(4), 0, S(4))
-            };
-            return m;
-        }
-
-        public static ToolStripMenuItem Item(ToolStripItemCollection items, string text, Action onClick, bool isChecked = false, bool enabled = true)
-        {
-            var it = new ToolStripMenuItem(text) { Checked = isChecked, Enabled = enabled, ForeColor = enabled ? Text : Faint, Padding = new Padding(0, S(3), S(10), S(3)) };
-            if (onClick != null) it.Click += delegate { onClick(); };
-            items.Add(it);
-            return it;
-        }
     }
 
     /// <summary>Base form: one flat background color, matching title bar, no auto scaling surprises.</summary>
     internal class BaseForm : Form
     {
+        /// <summary>Leaves the text out of the title bar (it is still the window's name).</summary>
+        public bool QuietTitle;
+
+        /// <summary>Fades in when it opens and out when it closes.</summary>
+        public bool Soft;
+        bool up; // has been shown
+
         public BaseForm()
         {
             AutoScaleMode = AutoScaleMode.None;
@@ -180,10 +168,24 @@ namespace MultiRobloxGrid
         {
             base.OnHandleCreated(e);
             Ui.StyleTitleBar(this);
+            if (Soft && !up) Appear.Prepare(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            up = true;
+            if (Soft) Appear.Go(this, Ui.S(8));
+            base.OnShown(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (Soft && Visible && Owner != null) Ghost.Leave(Handle);
+            base.OnFormClosed(e);
         }
     }
 
-    internal enum ButtonKind { Primary, Secondary, Ghost, Icon }
+    internal enum ButtonKind { Primary, Secondary, Ghost, Icon, Danger }
 
     /// <summary>Flat, rounded, custom painted button.</summary>
     internal class FlatButton : Control, IButtonControl
@@ -193,6 +195,8 @@ namespace MultiRobloxGrid
         public int Radius = 6;
         /// <summary>Lit up: this is the one in use.</summary>
         public bool On;
+        /// <summary>A main button without the shine, for inside another control.</summary>
+        public bool Calm;
         protected bool hover, down;
         DialogResult dialogResult;
 
@@ -207,7 +211,16 @@ namespace MultiRobloxGrid
             Cursor = Cursors.Hand;
             Height = Ui.S(32);
             TabStop = true;
+            levels = new Levels(this);
         }
+
+        readonly Levels levels;
+        protected override void Dispose(bool disposing) { if (disposing) levels.Dispose(); base.Dispose(disposing); }
+
+        /// <summary>0 to 1: how far the mouse-over look is in.</summary>
+        protected float Heat { get { return levels.Of("hover", hover); } }
+        /// <summary>0 to 1: how far it is lit up.</summary>
+        protected float Lit { get { return levels.Of("on", On); } }
 
         [DefaultValue(DialogResult.None)]
         public DialogResult DialogResult { get { return dialogResult; } set { dialogResult = value; } }
@@ -247,38 +260,43 @@ namespace MultiRobloxGrid
             Ui.Smooth(g);
             Color fill, fg, border = Color.Empty;
             bool gradient = false;
+            float heat = Heat, lit = Lit;
             switch (Kind)
             {
                 case ButtonKind.Primary:
                     gradient = Enabled;
                     fill = Ui.Raised;
                     fg = Enabled ? Ui.OnAccent : Ui.Faint;
-                    border = Enabled ? Color.FromArgb(hover ? 210 : 150, Brand.Mix(Ui.AccentHi, Color.White, 0.4f)) : Ui.Line;
-                    if (Brand.Matte && Enabled) border = Color.Empty;
+                    border = Enabled ? Color.FromArgb(150 + (int)(60 * heat), Brand.Mix(Ui.AccentHi, Color.White, 0.4f)) : Ui.Line;
+                    if ((Brand.Matte || Calm) && Enabled) border = Color.Empty;
+                    break;
+                case ButtonKind.Danger:
+                    fill = Shift(Color.FromArgb(200, 48, 70), down ? -18 : (int)(16 * heat));
+                    fg = Color.White;
                     break;
                 case ButtonKind.Secondary:
-                    fill = down ? Ui.Raised : hover || On ? Ui.Pill : Ui.Surface;
+                    fill = down ? Ui.Raised : Brand.Mix(Ui.Surface, Ui.Pill, Math.Max(heat, lit));
                     fg = Enabled ? Ui.Text : Ui.Faint;
-                    border = On ? Ui.Accent : hover ? Ui.PillLine : Ui.Line;
+                    border = Brand.Mix(Brand.Mix(Ui.Line, Ui.PillLine, heat), Ui.Accent, lit);
                     break;
                 default:
-                    fill = down ? Ui.Raised : hover ? Ui.Pill : Color.Transparent;
-                    fg = !Enabled ? Ui.Faint : On ? Ui.AccentHi : hover || down ? Ui.Text : Ui.Muted;
-                    if (hover) border = Ui.PillLine;
+                    fill = down ? Ui.Raised : Color.FromArgb((int)(255 * heat), Ui.Pill);
+                    fg = !Enabled ? Ui.Faint : Brand.Mix(Brand.Mix(Ui.Muted, Ui.Text, down ? 1 : heat), Ui.AccentHi, lit);
+                    if (heat > 0) border = Color.FromArgb((int)(255 * heat), Ui.PillLine);
                     break;
             }
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = Ui.Round(r, Ui.Sf(Radius)))
             {
-                if (gradient && Brand.Matte)
+                if (gradient && (Brand.Matte || Calm))
                 {
                     // matte: one flat accent fill, a touch lighter on hover and darker when pressed
-                    using (var b = new SolidBrush(Shift(Ui.Accent, down ? -18 : hover ? 14 : 0))) g.FillPath(b, path);
+                    using (var b = new SolidBrush(Shift(Ui.Accent, down ? -18 : (int)(14 * heat)))) g.FillPath(b, path);
                 }
                 else if (gradient)
                 {
                     // accent, brighter toward the right, a soft highlight on top
-                    int lift = down ? -18 : hover ? 16 : 0;
+                    int lift = down ? -18 : (int)(16 * heat);
                     Color a = Shift(Ui.Accent, lift), b2 = Shift(Brand.Mix(Ui.Accent, Ui.AccentHi, 0.55f), lift);
                     using (var lg = new LinearGradientBrush(new RectangleF(0, 0, Width, Height), a, b2, LinearGradientMode.Horizontal))
                         g.FillPath(lg, path);
@@ -340,7 +358,11 @@ namespace MultiRobloxGrid
             Controls.Add(Box);
             Placeholder = placeholder;
             Cursor = Cursors.IBeam;
+            levels = new Levels(this);
         }
+
+        readonly Levels levels;
+        protected override void Dispose(bool disposing) { if (disposing) levels.Dispose(); base.Dispose(disposing); }
 
         public string Placeholder
         {
@@ -351,6 +373,10 @@ namespace MultiRobloxGrid
                 if (Box.IsHandleCreated) SendMessage(Box.Handle, 0x1501, new IntPtr(1), placeholder);
             }
         }
+
+        bool wrong;
+        /// <summary>Red border: what was typed can't be used.</summary>
+        public bool Wrong { get { return wrong; } set { wrong = value; Invalidate(); } }
 
         Control trailing;
         /// <summary>A small button inside the right end of the box.</summary>
@@ -385,185 +411,10 @@ namespace MultiRobloxGrid
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = Ui.Round(r, Ui.Sf(6)))
             using (var b = new SolidBrush(Ui.Surface))
-            using (var p = new Pen(focused ? Ui.Accent : Ui.Line))
+            using (var p = new Pen(Brand.Mix(Brand.Mix(Ui.Line, Ui.Accent, levels.Of("focus", focused)), Ui.Red, levels.Of("wrong", wrong))))
             {
                 g.FillPath(b, path);
                 g.DrawPath(p, path);
-            }
-        }
-    }
-
-    internal class DarkMenuRenderer : ToolStripProfessionalRenderer
-    {
-        public DarkMenuRenderer() : base(new DarkColors()) { RoundedEdges = false; }
-
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = e.Item.Enabled ? Ui.Text : Ui.Faint;
-            base.OnRenderItemText(e);
-        }
-
-        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
-        {
-            e.ArrowColor = Ui.Muted;
-            base.OnRenderArrow(e);
-        }
-
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            var r = e.ImageRectangle;
-            Ui.DrawText(e.Graphics, Ui.GCheck, Ui.IconSmall, Ui.AccentHi, new Rectangle(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
-        {
-            int y = e.Item.Height / 2;
-            using (var p = new Pen(Ui.Line)) e.Graphics.DrawLine(p, Ui.S(8), y, e.Item.Width - Ui.S(8), y);
-        }
-
-        class DarkColors : ProfessionalColorTable
-        {
-            public override Color ToolStripDropDownBackground { get { return Ui.Raised; } }
-            public override Color MenuBorder { get { return Ui.LineStrong; } }
-            public override Color MenuItemBorder { get { return Ui.PillLine; } }
-            public override Color MenuItemSelected { get { return Ui.Hover; } }
-            public override Color MenuItemSelectedGradientBegin { get { return Ui.Hover; } }
-            public override Color MenuItemSelectedGradientEnd { get { return Ui.Hover; } }
-            public override Color MenuItemPressedGradientBegin { get { return Ui.Hover; } }
-            public override Color MenuItemPressedGradientEnd { get { return Ui.Hover; } }
-            public override Color ImageMarginGradientBegin { get { return Ui.Raised; } }
-            public override Color ImageMarginGradientMiddle { get { return Ui.Raised; } }
-            public override Color ImageMarginGradientEnd { get { return Ui.Raised; } }
-            public override Color CheckBackground { get { return Ui.Raised; } }
-            public override Color CheckSelectedBackground { get { return Ui.Hover; } }
-            public override Color CheckPressedBackground { get { return Ui.Hover; } }
-            public override Color SeparatorDark { get { return Ui.Line; } }
-            public override Color SeparatorLight { get { return Ui.Line; } }
-        }
-    }
-
-    /// <summary>Small dark message box that matches the rest of the app.</summary>
-    internal static class Dialog
-    {
-        public static DialogResult Show(IWin32Window owner, string title, string message, string okText = "OK", string cancelText = null, string thirdText = null)
-        {
-            using (var f = new BaseForm())
-            {
-                f.Text = title;
-                f.FormBorderStyle = FormBorderStyle.FixedDialog;
-                f.MaximizeBox = f.MinimizeBox = false;
-                f.ShowInTaskbar = false;
-                f.StartPosition = FormStartPosition.CenterParent;
-                int w = Ui.S(420);
-                var msg = new Label { Text = message, UseMnemonic = false, ForeColor = Ui.Text, Font = Ui.Body, Location = new Point(Ui.S(20), Ui.S(18)), MaximumSize = new Size(w - Ui.S(40), 0), AutoSize = true };
-                f.Controls.Add(msg);
-                int y = msg.PreferredHeight + Ui.S(40);
-                f.ClientSize = new Size(w, y + Ui.S(52));
-
-                int x = w - Ui.S(20);
-                FlatButton ok = Add(f, okText, ButtonKind.Primary, DialogResult.OK, ref x, y);
-                f.AcceptButton = ok;
-                if (cancelText != null) f.CancelButton = Add(f, cancelText, ButtonKind.Secondary, DialogResult.Cancel, ref x, y);
-                if (thirdText != null) Add(f, thirdText, ButtonKind.Secondary, DialogResult.No, ref x, y);
-                if (cancelText == null) f.CancelButton = ok;
-                return f.ShowDialog(owner);
-            }
-        }
-
-        static FlatButton Add(Form f, string text, ButtonKind kind, DialogResult r, ref int right, int y)
-        {
-            var b = new FlatButton(text, kind) { DialogResult = r };
-            b.Width = Math.Max(Ui.S(84), TextRenderer.MeasureText(text, Ui.Body).Width + Ui.S(28));
-            b.Location = new Point(right - b.Width, y);
-            right -= b.Width + Ui.S(8);
-            f.Controls.Add(b);
-            return b;
-        }
-
-        /// <summary>Two-column list: key combos drawn as keycaps on the left, what they do on the right.</summary>
-        public static void Shortcuts(IWin32Window owner, string[][] rows, string footer)
-        {
-            using (var f = new BaseForm())
-            {
-                f.Text = "Keyboard shortcuts";
-                f.FormBorderStyle = FormBorderStyle.FixedDialog;
-                f.MaximizeBox = f.MinimizeBox = false;
-                f.ShowInTaskbar = false;
-                f.StartPosition = FormStartPosition.CenterParent;
-                int rowH = Ui.S(38), top = Ui.S(16), w = Ui.S(460);
-                int footH = footer == null ? 0 : TextRenderer.MeasureText(footer, Ui.Small, new Size(w - Ui.S(40), 0), TextFormatFlags.WordBreak).Height + Ui.S(16);
-                f.ClientSize = new Size(w, top + rows.Length * rowH + footH + Ui.S(64));
-                f.Paint += (s, e) =>
-                {
-                    var g = e.Graphics;
-                    Ui.Smooth(g);
-                    for (int i = 0; i < rows.Length; i++)
-                    {
-                        int y = top + i * rowH, x = Ui.S(20);
-                        foreach (string key in rows[i][0].Split('+'))
-                        {
-                            string k = key.Trim();
-                            int kw = Math.Max(Ui.S(28), TextRenderer.MeasureText(k, Ui.Small).Width + Ui.S(14));
-                            var r = new RectangleF(x, y + Ui.S(6), kw, Ui.S(24));
-                            using (var path = Ui.Round(r, Ui.Sf(5)))
-                            using (var b = new SolidBrush(Ui.Surface))
-                            using (var p = new Pen(Ui.LineStrong))
-                            {
-                                g.FillPath(b, path);
-                                g.DrawPath(p, path);
-                            }
-                            Ui.DrawText(g, k, Ui.Small, Ui.Text, Rectangle.Round(r), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                            x += kw + Ui.S(5);
-                        }
-                        Ui.DrawText(g, rows[i][1], Ui.Body, Ui.Muted, new Rectangle(Ui.S(232), y, w - Ui.S(250), rowH), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                    }
-                    if (footer != null)
-                    {
-                        int fy = top + rows.Length * rowH + Ui.S(10);
-                        using (var p = new Pen(Ui.Line)) g.DrawLine(p, Ui.S(20), fy - Ui.S(4), w - Ui.S(20), fy - Ui.S(4));
-                        Ui.DrawText(g, footer, Ui.Small, Ui.Muted, new Rectangle(Ui.S(20), fy + Ui.S(6), w - Ui.S(40), footH), TextFormatFlags.WordBreak);
-                    }
-                };
-                int x0 = w - Ui.S(20);
-                var ok = Add(f, "Got it", ButtonKind.Primary, DialogResult.OK, ref x0, f.ClientSize.Height - Ui.S(48));
-                f.AcceptButton = ok;
-                f.CancelButton = ok;
-                f.ShowDialog(owner);
-            }
-        }
-
-        /// <param name="better">Looked up in the background; its answer replaces the starting text unless the user has typed.</param>
-        public static string Ask(IWin32Window owner, string title, string label, string value, Func<string> better = null)
-        {
-            using (var f = new BaseForm())
-            {
-                f.Text = title;
-                f.FormBorderStyle = FormBorderStyle.FixedDialog;
-                f.MaximizeBox = f.MinimizeBox = false;
-                f.ShowInTaskbar = false;
-                f.StartPosition = FormStartPosition.CenterParent;
-                f.ClientSize = new Size(Ui.S(380), Ui.S(150));
-                var l = new Label { Text = label, UseMnemonic = false, AutoSize = true, ForeColor = Ui.Muted, Location = new Point(Ui.S(20), Ui.S(18)) };
-                var tb = new TextField("") { Location = new Point(Ui.S(20), Ui.S(42)), Width = Ui.S(340) };
-                tb.Text = value;
-                int x = Ui.S(360);
-                f.Controls.AddRange(new Control[] { l, tb });
-                f.AcceptButton = Add(f, "Save", ButtonKind.Primary, DialogResult.OK, ref x, Ui.S(100));
-                f.CancelButton = Add(f, "Cancel", ButtonKind.Secondary, DialogResult.Cancel, ref x, Ui.S(100));
-                f.Shown += delegate
-                {
-                    tb.Box.Focus(); tb.Box.SelectAll();
-                    if (better == null) return;
-                    System.Threading.Tasks.Task.Run(() =>
-                    {
-                        string found = better();
-                        if (string.IsNullOrEmpty(found)) return;
-                        try { f.BeginInvoke((Action)(() => { if (!f.IsDisposed && tb.Text == value) { tb.Text = found; tb.Box.SelectAll(); } })); }
-                        catch (InvalidOperationException) { } // already closed
-                    });
-                };
-                return f.ShowDialog(owner) == DialogResult.OK ? tb.Text : null;
             }
         }
     }

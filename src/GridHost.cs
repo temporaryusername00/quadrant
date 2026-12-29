@@ -21,6 +21,12 @@ namespace MultiRobloxGrid
         public int WaitLeft, WaitTotal; // seconds until it may start, while it is counting down
         public bool Queued;             // waiting behind others; QueueBig and QueueSub say where in line
         public string QueueBig = "", QueueSub = "";
+        public string Note;             // why it is waiting again, after a disconnect
+        public GameWatch Watch;         // follows the running game's log (null = nothing to follow)
+        public readonly List<DateTime> Rejoins = new List<DateTime>(); // UTC, the ones the app did by itself
+        public TimeSpan Played;         // in earlier stretches; a rejoin adds to it, a new launch starts over
+        DateTime since;                 // UTC, when the current stretch began (MinValue = not playing)
+        string shownTime;
         public bool Active;
         public bool Expanded;
         public bool Immersive;          // fullscreen: the game covers the whole tile, no header
@@ -41,7 +47,7 @@ namespace MultiRobloxGrid
         public readonly FlatButton BtnAction = new FlatButton("Force launch", ButtonKind.Secondary) { Visible = false };
 
         class Canvas : Panel { public Canvas() { DoubleBuffered = true; } }
-        static readonly ToolTip tips = new ToolTip();
+        static readonly ToolTip tips = new DarkTip();
 
         public Tile(string caption)
         {
@@ -83,16 +89,58 @@ namespace MultiRobloxGrid
 
             Controls.Add(Body);
             Controls.Add(Header);
+            edge = new Glide(this, 180, delegate { BackColor = Brand.Mix(edgeFrom, edgeTo, edge.Value); });
+            edgeTo = Ui.Line;
             RefreshHeader();
         }
 
+        // the thin line around it, on its way from one color to the next
+        readonly Glide edge;
+        Color edgeFrom, edgeTo;
+        string look; // what the space for the game last said
+
+        void SetEdge(Color c)
+        {
+            if (c == edgeTo) { if (edge.Value == 0 || edge.Value >= 1) BackColor = c; return; }
+            edgeFrom = BackColor;
+            edgeTo = c;
+            edge.Go(0, true);
+            edge.Go(1, !IsHandleCreated);
+        }
+
+
+        public void StartClock() { if (since == DateTime.MinValue) since = DateTime.UtcNow; }
+        public void StopClock()
+        {
+            if (since != DateTime.MinValue) Played += DateTime.UtcNow - since;
+            since = DateTime.MinValue;
+        }
+
+        /// <summary>How long it has been playing: "3m", "1h 05m", or null in the first minute.</summary>
+        string PlayTime
+        {
+            get
+            {
+                var t = since == DateTime.MinValue ? Played : Played + (DateTime.UtcNow - since);
+                int m = (int)t.TotalMinutes;
+                return m < 1 ? null : m < 60 ? m + "m" : m / 60 + "h " + (m % 60).ToString("00") + "m";
+            }
+        }
+
+        /// <summary>Repaints the header if the time in it is out of date.</summary>
+        public void RefreshPlayTime() { if (Alive && PlayTime != shownTime) Header.Invalidate(); }
 
         public void RefreshHeader()
         {
+            if (seenLeft != WaitLeft) { seenLeft = WaitLeft; seenAt = clock.ElapsedMilliseconds; }
+            // "Waiting", "Opening", "Closed" and so on fade from one to the next
+            string now = Hwnd != IntPtr.Zero ? "" : BigText.Split(' ')[0];
+            if (look != null && now != look && now != "") Ghost.Blend(Body, 180);
+            look = now;
             // in fullscreen only tiles without a running game keep a header (for its status and menu)
             Header.Visible = !Immersive || !Alive;
             Arrange();
-            BackColor = Active ? Ui.Accent : Failed ? Brand.Mix(Ui.Line, Ui.Red, 0.6f) : Ui.Line;
+            SetEdge(Active ? Ui.Accent : Failed ? Brand.Mix(Ui.Line, Ui.Red, 0.6f) : Ui.Line);
             BtnFocus.Glyph = Expanded ? Ui.GCollapse : Ui.GExpand;
             tips.SetToolTip(BtnFocus, Expanded ? "Back to grid (Ctrl+Alt+G)" : Index > 0 && Index < 10 ? "Make bigger (Ctrl+Alt+" + Index + ")" : "Make bigger");
             BtnFocus.Invalidate();
@@ -105,7 +153,7 @@ namespace MultiRobloxGrid
             get
             {
                 if (Failed) return Ui.Red;
-                if (Alive) return Ui.Green;
+                if (Alive) return Status == "Disconnected" || Status == "Not in game" ? Ui.Amber : Ui.Green;
                 if (Status == "Closed") return Ui.Faint;
                 return Ui.Amber;
             }
@@ -130,8 +178,17 @@ namespace MultiRobloxGrid
             int nameW = Math.Min(ns.Width, Math.Max(0, right - x));
             Ui.DrawText(g, Caption, Ui.BodyBold, Ui.Text, new Rectangle(x, 0, nameW, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             x += nameW + Ui.S(8);
+            string say = Failed ? "Failed" : Queued ? "Waiting" : WaitLeft > 0 ? "Up next" : Status;
+            shownTime = PlayTime;
+            if (Alive && shownTime != null && Status != "Not in game")
+            {
+                // in a narrow tile only the time: the green dot says it is playing
+                string both = say + " \u00B7 " + shownTime;
+                bool fits = TextRenderer.MeasureText(both, Ui.Small).Width <= right - x;
+                say = fits ? both : Status == "Playing" ? shownTime : say;
+            }
             if (right - x > Ui.S(30))
-                Ui.DrawText(g, Failed ? "Failed" : Queued ? "Waiting" : WaitLeft > 0 ? "Up next" : Status, Ui.Small, Failed ? Ui.Red : Ui.Muted, new Rectangle(x, 0, right - x, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                Ui.DrawText(g, say, Ui.Small, Failed ? Ui.Red : Ui.Muted, new Rectangle(x, 0, right - x, h), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
         // ---------------------------------------------------------------- while there is no game to show
@@ -141,7 +198,7 @@ namespace MultiRobloxGrid
         public bool Opening { get { return Hwnd == IntPtr.Zero && !Failed && !Closed && !Queued && WaitLeft <= 0; } }
 
         string BigText { get { return Failed ? "Didn't open" : Closed ? "Closed" : Queued ? QueueBig : WaitLeft > 0 ? "Starts in " + WaitLeft + "s" : "Opening"; } }
-        string SubText { get { return Closed ? "This game was closed" : Queued ? QueueSub : Status; } }
+        string SubText { get { return Closed ? (PlayTime == null ? "This game was closed" : "Played for " + PlayTime) : Note != null && (Queued || WaitLeft > 0) ? Note : Queued ? QueueSub : Status; } }
         string ActionText
         {
             get
@@ -201,8 +258,109 @@ namespace MultiRobloxGrid
             BtnAction.Visible = button;
         }
 
-        /// <summary>Repaints just the turning ring.</summary>
-        public void Spin() { if (Opening && !ring.IsEmpty) Body.Invalidate(Rectangle.Inflate(ring, 4, 4)); }
+        static readonly Stopwatch clock = Stopwatch.StartNew();
+        int seenLeft;
+        long seenAt, drawnAt;
+
+        /// <summary>The ring is turning (opening) or filling up (counting down).</summary>
+        public bool Moving { get { return Visible && !ring.IsEmpty && (Opening || CountingDown); } }
+        bool CountingDown { get { return Hwnd == IntPtr.Zero && !Failed && !Closed && !Queued && WaitLeft > 0; } }
+
+        /// <summary>Repaints just the ring, right now.</summary>
+        public void Spin()
+        {
+            if (!Moving) return;
+            // filling up takes a minute: 30 frames a second is plenty for that
+            if (!Opening && clock.ElapsedMilliseconds - drawnAt < 30) return;
+            drawnAt = clock.ElapsedMilliseconds;
+            Body.Invalidate(Rectangle.Inflate(ring, Ui.S(12), Ui.S(12))); // with the glow and the sparks
+            Body.Update();
+        }
+
+        /// <summary>Where the comet's head is, in degrees: always moving on, a bit faster and slower each lap.</summary>
+        static double HeadAt(double ms) { return ms * 0.3 + 28 * Math.Sin(ms / 1200 * 2 * Math.PI) - 90; }
+
+        static PointF OnCircle(RectangleF c, double degrees, float further)
+        {
+            double a = degrees * Math.PI / 180, r = c.Width / 2 + further;
+            return new PointF((float)(c.X + c.Width / 2 + Math.Cos(a) * r), (float)(c.Y + c.Height / 2 + Math.Sin(a) * r));
+        }
+
+        static void Dot(Graphics g, PointF at, float size, Color c)
+        {
+            using (var b = new SolidBrush(c)) g.FillEllipse(b, at.X - size / 2, at.Y - size / 2, size, size);
+        }
+
+        /// <summary>A bright head with a soft glow, a tail that thins out and fades, and a few sparks.</summary>
+        static void PaintComet(Graphics g, RectangleF line, float t, double ms)
+        {
+            const int Steps = 44;
+            const float Tail = 235;
+            double head = HeadAt(ms);
+            Color tip = Brand.Mix(Ui.AccentHi, Color.White, 0.75f);
+            // from the end of the tail to the head, each piece covering the start of the next
+            for (int i = 0; i < Steps; i++)
+            {
+                float f = (i + 1) / (float)Steps;
+                Color c = f < 0.8f ? Brand.Mix(Ui.Line, Ui.AccentHi, (f / 0.8f) * (f / 0.8f)) : Brand.Mix(Ui.AccentHi, tip, (f - 0.8f) / 0.2f);
+                using (var p = new Pen(c, t * (0.3f + 0.7f * f)) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                    g.DrawArc(p, line, (float)((head - Tail * (1 - i / (double)Steps)) % 360), Tail / Steps + 0.5f);
+            }
+            // sparks leave the head and drift outwards
+            for (int k = 0; k < 6; k++)
+            {
+                double age = (ms / 900 + k / 6.0) % 1;
+                Color c = Color.FromArgb((int)(230 * (1 - age) * (1 - age)), tip);
+                Dot(g, OnCircle(line, HeadAt(ms - age * 900), t * 0.4f + (float)age * Ui.Sf(k % 2 == 0 ? 7 : 4)), Ui.Sf(2.6f) * (1 - (float)age * 0.6f), c);
+            }
+            var at = OnCircle(line, head, 0);
+            if (!Theme.Matte) Brand.DrawGlow(g, at, Ui.Sf(11), Color.FromArgb(150, Ui.AccentHi));
+            Dot(g, at, t * 1.25f, Color.White);
+        }
+
+        // the round picture, drawn once and reused for every frame
+        Bitmap disc;
+        string discKey;
+
+        Bitmap Disc(int size)
+        {
+            Image img = Account == null ? null : Avatars.Get(Account.UserId);
+            bool dim = Failed || Closed || Queued;
+            string key = size + "|" + (img == null ? "-" + Caption : img.GetHashCode().ToString()) + "|" + dim + "|" + Ui.Raised.ToArgb() + "|" + Ui.Deep.ToArgb() + "|" + Ui.Muted.ToArgb();
+            if (disc != null && discKey == key) return disc;
+            if (disc != null) disc.Dispose();
+            disc = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            discKey = key;
+            var pic = new Rectangle(0, 0, size - 1, size - 1);
+            using (var g = Graphics.FromImage(disc))
+            using (var circle = new System.Drawing.Drawing2D.GraphicsPath())
+            using (var back = new SolidBrush(Ui.Raised))
+            {
+                g.Clear(Ui.Deep); // the tile's own color, so text on it stays sharp
+                Ui.Smooth(g);
+                circle.AddEllipse(pic);
+                g.FillPath(back, circle);
+                if (img != null)
+                {
+                    using (var b = new TextureBrush(img, System.Drawing.Drawing2D.WrapMode.Clamp))
+                    {
+                        b.ScaleTransform(size / (float)img.Width, size / (float)img.Height);
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.FillPath(b, circle);
+                    }
+                    if (dim) using (var d = new SolidBrush(Color.FromArgb(110, Ui.Deep))) g.FillPath(d, circle);
+                }
+                else Ui.DrawText(g, string.IsNullOrEmpty(Caption) ? "?" : Caption.Substring(0, 1).ToUpperInvariant(), Ui.Title, Ui.Muted, pic, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+            return disc;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) edge.Dispose();
+            if (disposing && disc != null) { disc.Dispose(); disc = null; }
+            base.Dispose(disposing);
+        }
 
         void PaintBody(object sender, PaintEventArgs e)
         {
@@ -219,31 +377,26 @@ namespace MultiRobloxGrid
         {
             float t = Ui.Sf(5);
             var line = RectangleF.Inflate(ring, -t / 2, -t / 2);
-            var pic = Rectangle.Inflate(ring, -Ui.S(11), -Ui.S(11));
-            using (var circle = new System.Drawing.Drawing2D.GraphicsPath())
-            using (var back = new SolidBrush(Ui.Raised))
-            {
-                circle.AddEllipse(pic);
-                g.FillPath(back, circle);
-                Image img = Account == null ? null : Avatars.Get(Account.UserId);
-                if (img != null)
-                {
-                    using (var b = new TextureBrush(img, System.Drawing.Drawing2D.WrapMode.Clamp))
-                    {
-                        b.TranslateTransform(pic.X, pic.Y);
-                        b.ScaleTransform(pic.Width / (float)img.Width, pic.Height / (float)img.Height);
-                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        g.FillPath(b, circle);
-                    }
-                    if (Failed || Closed || Queued) using (var dim = new SolidBrush(Color.FromArgb(110, Ui.Deep))) g.FillPath(dim, circle);
-                }
-                else Ui.DrawText(g, string.IsNullOrEmpty(Caption) ? "?" : Caption.Substring(0, 1).ToUpperInvariant(), Ui.Title, Ui.Muted, pic, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            }
+            int inset = Ui.S(11);
+            g.DrawImageUnscaled(Disc(ring.Width - inset * 2), ring.X + inset, ring.Y + inset);
             using (var p = new Pen(Failed ? Ui.Red : Ui.Line, t)) g.DrawEllipse(p, line);
             using (var p = new Pen(Ui.AccentHi, t) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
             {
-                if (Opening) g.DrawArc(p, line, Environment.TickCount % 1200 * 0.3f - 90, 90);
-                else if (!Failed && !Queued && WaitLeft > 0 && WaitLeft < WaitTotal) g.DrawArc(p, line, -90, 360f * (WaitTotal - WaitLeft) / WaitTotal);
+                double ms = clock.Elapsed.TotalMilliseconds;
+                if (Opening)
+                {
+                    PaintComet(g, line, t, ms);
+                }
+                else if (CountingDown && WaitTotal > 0)
+                {
+                    // the countdown changes once a second; glide between those
+                    double left = Math.Max(0, WaitLeft - Math.Min(1, (ms - seenAt) / 1000));
+                    float done = 360f * (float)Math.Min(1, (WaitTotal - left) / WaitTotal);
+                    if (done > 0.5f) g.DrawArc(p, line, -90, done);
+                    var at = OnCircle(line, done - 90, 0);
+                    if (!Theme.Matte) Brand.DrawGlow(g, at, Ui.Sf(8), Color.FromArgb(90, Ui.AccentHi));
+                    Dot(g, at, t * 1.1f, Brand.Mix(Ui.AccentHi, Color.White, 0.75f));
+                }
             }
         }
 
@@ -281,6 +434,8 @@ namespace MultiRobloxGrid
         public void ChangeFrame(bool fullscreen, Action change)
         {
             frozen = true;
+            var window = FindForm();
+            if (window != null) Ghost.Clear(window.Handle);
             try
             {
                 immersive = fullscreen;
@@ -299,7 +454,14 @@ namespace MultiRobloxGrid
         public void SetHome(Control c) { home = c; Controls.Add(c); Relayout(); }
 
         readonly Timer timer = new Timer();
-        readonly Timer spin = new Timer { Interval = 33 }; // only runs while a game is opening
+
+        FrameTimer rings; // runs only while one is moving
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) rings.Dispose();
+            base.Dispose(disposing);
+        }
 
         public GridHost()
         {
@@ -308,14 +470,19 @@ namespace MultiRobloxGrid
             ResizeRedraw = true;
             Padding = normalPadding;
 
+            rings = new FrameTimer(this);
+            rings.Tick += delegate { foreach (var t in Tiles.ToArray()) t.Spin(); };
+
             timer.Interval = 250;
             timer.Tick += delegate
             {
                 Sync();
-                if (spin.Enabled != Tiles.Any(t => t.Opening && t.Visible)) spin.Enabled = !spin.Enabled;
+                var form = FindForm();
+                bool spin = form != null && form.WindowState != FormWindowState.Minimized && Tiles.Any(t => t.Moving);
+                if (spin) rings.Start(); else rings.Stop();
             };
             timer.Start();
-            spin.Tick += delegate { foreach (var t in Tiles) t.Spin(); };
+
             Theme.Changed += delegate
             {
                 if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
@@ -336,19 +503,39 @@ namespace MultiRobloxGrid
             {
                 if (backdrop != null) backdrop.Dispose();
                 backdrop = new Bitmap(r.Width, r.Height);
-                using (var g = Graphics.FromImage(backdrop))
-                {
-                    g.Clear(Ui.Bg);
-                    Brand.DrawGlow(g, new PointF(r.Width * 0.08f, r.Height * 0.05f), Math.Max(r.Width, r.Height) * 0.45f, Color.FromArgb(34, Ui.Accent));
-                    Brand.DrawGlow(g, new PointF(r.Width * 0.95f, r.Height * 1.0f), Math.Max(r.Width, r.Height) * 0.40f, Color.FromArgb(22, Ui.AccentHi));
-                    Brand.DrawStars(g, r, 1337, 1f, Ui.Sf(1));
-                }
+                float big = Math.Max(r.Width, r.Height);
+                Brand.FillBackdrop(backdrop, Ui.Bg,
+                    new Brand.Light(r.Width * 0.08f, r.Height * 0.05f, big * 0.45f, Color.FromArgb(34, Ui.Accent)),
+                    new Brand.Light(r.Width * 0.95f, r.Height, big * 0.40f, Color.FromArgb(22, Ui.AccentHi)));
+                using (var g = Graphics.FromImage(backdrop)) Brand.DrawStars(g, r, 1337, 1f, Ui.Sf(1));
             }
             target.DrawImageUnscaled(backdrop, 0, 0);
         }
 
+        /// <summary>The see-through backdrop over a part of the home screen that is only partly there yet.</summary>
+        public void PaintVeil(Graphics g, Rectangle r, float solid)
+        {
+            r.Intersect(ClientRectangle);
+            if (backdrop == null || r.Width <= 0 || r.Height <= 0) return;
+            using (var a = new System.Drawing.Imaging.ImageAttributes())
+            {
+                a.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = solid });
+                var was = g.PixelOffsetMode;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                g.DrawImage(backdrop, r, r.X, r.Y, r.Width, r.Height, GraphicsUnit.Pixel, a);
+                g.PixelOffsetMode = was;
+            }
+        }
+
+        /// <summary>Tiles are about to come, go or change places: what is there now fades into it. (The games themselves are windows above this.)</summary>
+        public void Soften()
+        {
+            if (!frozen && !(Embedded && Tiles.Any(t => t.Alive))) Ghost.Blend(this, 200);
+        }
+
         public Tile AddTile(string caption, Account acc, JoinTarget target)
         {
+            Soften();
             var t = new Tile(caption) { Account = acc, Target = target };
             t.BtnFocus.Click += delegate { ToggleFocus(t); };
             t.BtnMenu.Click += delegate { if (TileMenuRequested != null) TileMenuRequested(t); };
@@ -369,6 +556,7 @@ namespace MultiRobloxGrid
 
         public void RemoveTile(Tile t)
         {
+            Soften();
             Detach(t, false);
             if (FocusedTile == t) FocusedTile = null;
             Tiles.Remove(t);
@@ -379,6 +567,7 @@ namespace MultiRobloxGrid
 
         public void ToggleFocus(Tile t)
         {
+            Soften();
             FocusedTile = (FocusedTile == t) ? null : t;
             Relayout();
             if (FocusedTile != null) Activate(t);
@@ -387,6 +576,7 @@ namespace MultiRobloxGrid
         public void Unfocus()
         {
             if (FocusedTile == null) return;
+            Soften();
             FocusedTile = null;
             Relayout();
         }
@@ -523,12 +713,57 @@ namespace MultiRobloxGrid
         const long StripStyles = Native.WS_CAPTION | Native.WS_THICKFRAME | Native.WS_SYSMENU |
                                  Native.WS_MINIMIZEBOX | Native.WS_MAXIMIZEBOX;
 
+        /// <summary>
+        /// Lines up a window that is only just opening, often before it can be seen: no frame, and exactly over its tile.
+        /// Attach does the rest once the game has started.
+        /// </summary>
+        public void Place(Tile t, IntPtr h)
+        {
+            var form = FindForm();
+            if (t.Attached) { if (t.Hwnd == h) Sync(); return; } // it moved itself once more
+            if (t.IsDisposed || form == null || form.WindowState == FormWindowState.Minimized) return;
+            if (!t.Visible || t.Body.Width <= 20 || t.Body.Height <= 20) return;
+
+            uint flags = Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNCWINDOWPOS;
+            long st = Native.GetLong(h, Native.GWL_STYLE);
+            // its frame only goes once it is showing: it could be shown between reading the style and writing it back,
+            // and that would hide it again for good
+            bool framed = (st & StripStyles) != 0 && (st & Native.WS_VISIBLE) != 0;
+            if (framed) Native.SetLong(h, Native.GWL_STYLE, (st & ~StripStyles) | Native.WS_POPUP);
+            var to = t.Body.RectangleToScreen(t.Body.ClientRectangle);
+            if (framed) Native.SetWindowPos(h, IntPtr.Zero, to.X, to.Y, to.Width, to.Height, flags | Native.SWP_FRAMECHANGED);
+            else Native.MoveWindowIfNeeded(h, to, to);
+        }
+
+
+        /// <summary>Lets the game appear over its tile's colors, once it has had time to draw at its new size.</summary>
+        void FadeIn(Tile t, IntPtr h)
+        {
+            var hold = new System.Windows.Forms.Timer { Interval = 1150 }; // Roblox shows blank white, then half a black picture, for most of this
+            hold.Tick += delegate { hold.Dispose(); FadeNow(t, h); };
+            hold.Start();
+        }
+
+        void FadeNow(Tile t, IntPtr h)
+        {
+            if (IsDisposed) return;
+            Glide fade = null;
+            fade = new Glide(this, 260, delegate
+            {
+                bool ours = t.Attached && t.Hwnd == h && !t.IsDisposed;
+                if (Native.IsWindow(h)) Native.SetSolid(h, ours ? fade.Value : 1);
+                if (!ours || fade.Value >= 1) fade.Dispose();
+            });
+            fade.Go(1);
+        }
+
         public void Attach(Tile t, IntPtr hwnd, int pid)
         {
+            bool unseen = (Native.GetLong(hwnd, Native.GWL_EXSTYLE) & Native.WS_EX_LAYERED) != 0; // kept so by WindowCatcher
             t.Hwnd = hwnd;
             t.Pid = pid;
             t.OrigStyle = Native.GetLong(hwnd, Native.GWL_STYLE);
-            t.OrigExStyle = Native.GetLong(hwnd, Native.GWL_EXSTYLE);
+            t.OrigExStyle = Native.GetLong(hwnd, Native.GWL_EXSTYLE) & ~Native.WS_EX_LAYERED;
             t.OrigTitle = Native.TitleOf(hwnd);
             if ((t.OrigStyle & Native.WS_CAPTION) == 0)
             {
@@ -540,8 +775,11 @@ namespace MultiRobloxGrid
             Native.SetWindowText(hwnd, "Roblox - " + t.Caption);
             ApplyMode(t);
             t.Status = "Playing";
+            t.StartClock();
             t.RefreshHeader();
             Sync();
+            if (unseen && Embedded) Native.SetSolid(hwnd, 1); // only windows of their own can fade
+            else if (unseen) FadeIn(t, hwnd);
         }
 
         void ApplyMode(Tile t)
@@ -559,7 +797,7 @@ namespace MultiRobloxGrid
             {
                 long st = (t.OrigStyle & ~StripStyles & ~Native.WS_CHILD) | Native.WS_POPUP | Native.WS_VISIBLE;
                 Native.SetLong(h, Native.GWL_STYLE, st);
-                Native.SetLong(h, Native.GWL_EXSTYLE, t.OrigExStyle & ~Native.WS_EX_APPWINDOW);
+                Native.SetLong(h, Native.GWL_EXSTYLE, (t.OrigExStyle & ~Native.WS_EX_APPWINDOW) | (Native.GetLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_LAYERED));
                 Native.SetLong(h, Native.GWLP_HWNDPARENT, FindForm().Handle.ToInt64()); // owned => stays above our form
                 t.AttachedEmbedded = false;
             }
@@ -646,6 +884,7 @@ namespace MultiRobloxGrid
                     t.Hwnd = IntPtr.Zero;
                     t.Attached = false;
                     t.Status = "Closed";
+                    t.StopClock();
                     t.RefreshHeader();
                     continue;
                 }

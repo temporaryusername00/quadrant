@@ -74,7 +74,7 @@ namespace MultiRobloxGrid
 
         // test aid: a stand-in player exe (no real login, no real Roblox) and a shorter gap
         static readonly string TestPlayer = Environment.GetEnvironmentVariable("MRG_TEST_PLAYER");
-        static readonly string ProcessName = string.IsNullOrEmpty(TestPlayer) ? "RobloxPlayerBeta" : Path.GetFileNameWithoutExtension(TestPlayer);
+        public static readonly string ProcessName = string.IsNullOrEmpty(TestPlayer) ? "RobloxPlayerBeta" : Path.GetFileNameWithoutExtension(TestPlayer);
 
         /// <summary>Seconds until Roblox should accept another client sign-in (0 = now).</summary>
         public static int SecondsUntilNextSignIn(int wantedGap)
@@ -207,7 +207,7 @@ namespace MultiRobloxGrid
             DateTime exitedAt = DateTime.MinValue;
             while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
             {
-                Thread.Sleep(500);
+                WindowCatcher.Shown.WaitOne(500); // sooner if the window is already there
                 if (proc != null && !proc.HasExited)
                 {
                     string error = ErrorDialogText(pid);

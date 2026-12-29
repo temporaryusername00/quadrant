@@ -6,21 +6,32 @@ using System.Windows.Forms;
 namespace MultiRobloxGrid
 {
     /// <summary>
-    /// Color themes. Every theme is the original violet design with its hue swapped (and, for Graphite,
-    /// its saturation turned down), so the shades, contrast and spacing stay identical in every theme.
+    /// Color themes. Each one is a blend of four colors (the moving outline around playing accounts), and the
+    /// app itself is the original violet design turned to that blend's main hue, so the shades and contrast
+    /// stay identical in every theme.
     /// Matte turns off every gradient, glow and sheen. Changes apply live to all open windows.
     /// </summary>
     internal static class Theme
     {
-        public const string CustomName = "Custom";
+        public static readonly string[] Presets = { "Aurora", "Ocean", "Sunset", "Northern lights", "Grape", "Cherry blossom", "Ember", "Moonlight" };
+        // hue and saturation of the app colors (NaN = the original violet, untouched)
+        static readonly float[] Hues = { 234, 208, 12, 156, float.NaN, 336, 33, 218 };
+        static readonly float[] Sats = { 1, 1, 1, 0.92f, 1, 1, 1, 0.18f };
+        // the four colors of each blend
+        static readonly int[][] Blends =
+        {
+            new[] { 0x5EE7FF, 0x6A7BFF, 0xC56BFF, 0xFF7AC6 },
+            new[] { 0x7CF5E6, 0x2FC4F5, 0x2F7BFF, 0x4B4DE0 },
+            new[] { 0xFFD36B, 0xFF8F5A, 0xFF5478, 0xB44BE0 },
+            new[] { 0xB8FF8A, 0x3FE6A0, 0x25C4C9, 0x6F7BFF },
+            new[] { 0xF0B8FF, 0xC77BFF, 0x8A5BFF, 0x5A3FE0 },
+            new[] { 0xFFE3EC, 0xFFA9C9, 0xFF6FA8, 0xC98BFF },
+            new[] { 0xFFE08A, 0xFFA43D, 0xFF5A36, 0xB3263F },
+            new[] { 0xFFFFFF, 0xC3CCDC, 0x7C889E, 0x3E4658 },
+        };
 
-        // name, hue, saturation multiplier
-        public static readonly string[] Presets = { "Violet", "Ocean", "Mint", "Rose", "Sunset", "Graphite" };
-        static readonly float[] Hues = { 252, 214, 164, 336, 22, 240 };
-        static readonly float[] Sats = { 1, 1, 0.92f, 1, 1, 0.1f };
-
-        public static string Current = "Violet";
-        public static Color CustomColor = Color.FromArgb(124, 92, 246);
+        public const string Default = "Grape";
+        public static string Current = Default;
         public static bool Matte;
 
         /// <summary>Raised after a change has been applied (caches drop and repaint).</summary>
@@ -34,34 +45,45 @@ namespace MultiRobloxGrid
             B_Pill = Color.FromArgb(48, 37, 96), B_PillLine = Color.FromArgb(104, 84, 186), B_Deep = Color.FromArgb(7, 5, 15),
             B_Star = Color.FromArgb(190, 170, 255);
 
-        /// <summary>The accent a theme would use (for the swatches in the menu).</summary>
-        public static Color Swatch(string name)
+        /// <summary>The theme a saved name stands for. Names from before the blends map to their closest one.</summary>
+        static int IndexOf(string name)
         {
-            float h, s;
-            HueOf(name, out h, out s);
-            return Rehue(B_Accent, h, s);
+            switch (name)
+            {
+                case "Mint": name = "Northern lights"; break;
+                case "Rose": name = "Cherry blossom"; break;
+                case "Graphite": name = "Moonlight"; break;
+            }
+            int i = Array.IndexOf(Presets, name);
+            return i >= 0 ? i : Array.IndexOf(Presets, Default);   // Violet, a custom color, or nothing saved
         }
 
-        static void HueOf(string name, out float hue, out float sat)
+        /// <summary>The four colors of a theme's blend.</summary>
+        public static Color[] Blend(string name)
         {
-            int i = Array.IndexOf(Presets, name);
-            if (i == 0) { hue = float.NaN; sat = 1; return; }   // Violet: the original colors, untouched
-            if (i > 0) { hue = Hues[i]; sat = Sats[i]; return; }
-            // custom: its hue; a grey-ish pick gives a neutral theme like Graphite
-            hue = CustomColor.GetHue();
-            sat = Math.Max(0.1f, Math.Min(1f, CustomColor.GetSaturation() / 0.6f));
+            return Array.ConvertAll(Blends[IndexOf(name)], v => Color.FromArgb(255, Color.FromArgb(v)));
+        }
+
+        /// <summary>A blend's color at t (0..1 is one full loop: out through the four colors and back again).</summary>
+        public static Color BlendAt(Color[] blend, float t, int alpha)
+        {
+            t -= (float)Math.Floor(t);
+            float p = t * 6;                       // 0..3 out, 3..6 back
+            if (p > 3) p = 6 - p;
+            int i = Math.Min(2, (int)p);
+            float f = p - i;
+            Color a = blend[i], b = blend[i + 1];
+            return Color.FromArgb(alpha, (int)(a.R + (b.R - a.R) * f), (int)(a.G + (b.G - a.G) * f), (int)(a.B + (b.B - a.B) * f));
         }
 
         /// <summary>Sets the theme. Call once before any window exists, then again to change it live.</summary>
-        public static void Apply(string name, Color custom, bool matte)
+        public static void Apply(string name, bool matte)
         {
-            if (name != CustomName && Array.IndexOf(Presets, name) < 0) name = "Violet";
-            Current = name;
-            if (custom.A != 0) CustomColor = Color.FromArgb(255, custom);
+            int theme = IndexOf(name);
+            Current = Presets[theme];
             Matte = matte;
 
-            float h, s;
-            HueOf(name, out h, out s);
+            float h = Hues[theme], s = Sats[theme];
             var old = Snapshot();
 
             Ui.Bg = Rehue(B_Bg, h, s); Ui.Surface = Rehue(B_Surface, h, s); Ui.Raised = Rehue(B_Raised, h, s);
